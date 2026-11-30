@@ -7,9 +7,7 @@ import { IntercomClient } from './intercom/client.js';
 import { createLogger } from './logger.js';
 import type { SyncDeps } from './sync/runner.js';
 
-const planned: Record<string, { phase: number; summary: string }> = {
-  backup: { phase: 10, summary: 'VACUUM INTO a dated backup file' },
-};
+const planned: Record<string, { phase: number; summary: string }> = {};
 
 function makeClient(config: Config): IntercomClient {
   return new IntercomClient({
@@ -84,6 +82,38 @@ async function check(): Promise<number> {
   return report.app_id_matches_env ? 0 : 1;
 }
 
+/** Scores the feed. Shared by `movers` and the nightly sync. */
+async function moversCommand(opts: Record<string, string>): Promise<Record<string, unknown>> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const { classifierConfirmed, runMoversJob, setClassifierConfirmed } = await import('./movers/job.js');
+  const { claudeClassify, loadClassifierConfig } = await import('./movers/classify.js');
+  const { loadParams } = await import('./movers/score.js');
+  const { rebuildNgramWeekly, rebuildWeeklyTotals } = await import('./ingest/aggregate.js');
+  const { syncAppsToDb } = await import('./ingest/apps.js');
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    const lists = loadWordLists('config');
+    const now = () => Math.floor(Date.now() / 1000);
+    syncAppsToDb(db, loadAppsConfig('config/apps.json'));
+    if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
+    if (opts['rebuild-ngrams'] === 'true') {
+      rebuildWeeklyTotals(db);
+      console.error(JSON.stringify(rebuildNgramWeekly(db, lists)));
+    }
+    const report = await runMoversJob(
+      {
+        db, lists, now, logger: createLogger(config.logLevel),
+        params: loadParams('config/movers.json', { backgroundMaxShare: config.backgroundMaxShare }),
+        classifier: config.anthropicApiKey ? { config: loadClassifierConfig(), classify: claudeClassify } : undefined,
+      },
+      { week: opts.week, classify: opts['no-classify'] === 'true' ? false : undefined },
+    );
+    return { ...report, classifierConfirmed: classifierConfirmed(db) };
+  } finally {
+    db.close();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const name = argv[0];
   const opts = flags(argv.slice(1));
@@ -110,6 +140,8 @@ async function main(argv: string[]): Promise<number> {
     const report = await runIncremental(deps, { shouldStop: stopSignal() });
     console.log(JSON.stringify(report, null, 2));
     deps.db.close();
+    // The nightly timer passes --then-movers: the feed is scored even when a few conversations failed.
+    if (opts['then-movers'] === 'true' && !report.interrupted) console.log(JSON.stringify(await moversCommand(opts), null, 2));
     return report.interrupted ? 3 : (report.failedConversations as unknown[]).length > 0 ? 1 : 0;
   }
 
@@ -122,31 +154,20 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (name === 'movers') {
+    console.log(JSON.stringify(await moversCommand(opts), null, 2));
+    return 0;
+  }
+
+  if (name === 'backup') {
     const config = loadConfig(process.env, { requireSecrets: false });
-    const { classifierConfirmed, runMoversJob, setClassifierConfirmed } = await import('./movers/job.js');
-    const { claudeClassify, loadClassifierConfig } = await import('./movers/classify.js');
-    const { loadParams } = await import('./movers/score.js');
-    const { rebuildNgramWeekly, rebuildWeeklyTotals } = await import('./ingest/aggregate.js');
-    const { syncAppsToDb } = await import('./ingest/apps.js');
+    const { runBackup } = await import('./backup.js');
     const db = openDb(dbPath(config.dataDir));
-    const lists = loadWordLists('config');
-    const now = () => Math.floor(Date.now() / 1000);
-    syncAppsToDb(db, loadAppsConfig('config/apps.json'));
-    if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
-    if (opts['rebuild-ngrams'] === 'true') {
-      rebuildWeeklyTotals(db);
-      console.error(JSON.stringify(rebuildNgramWeekly(db, lists)));
+    try {
+      const keep = Number(process.env.BACKUP_KEEP_DAYS ?? 14);
+      console.log(JSON.stringify(runBackup(db, process.env.BACKUP_DIR ?? '/var/backups/ngram-intercom', Number.isFinite(keep) && keep > 0 ? keep : 14), null, 2));
+    } finally {
+      db.close();
     }
-    const report = await runMoversJob(
-      {
-        db, lists, now, logger: createLogger(config.logLevel),
-        params: loadParams('config/movers.json', { backgroundMaxShare: config.backgroundMaxShare }),
-        classifier: config.anthropicApiKey ? { config: loadClassifierConfig(), classify: claudeClassify } : undefined,
-      },
-      { week: opts.week, classify: opts['no-classify'] === 'true' ? false : undefined },
-    );
-    console.log(JSON.stringify({ ...report, classifierConfirmed: classifierConfirmed(db) }, null, 2));
-    db.close();
     return 0;
   }
 
@@ -154,9 +175,10 @@ async function main(argv: string[]): Promise<number> {
     console.error('Usage: tsx src/cli.ts <command> [--flags]\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
     console.error(`  ${'sync:backfill'.padEnd(18)} backfill with checkpoints (--since=YYYY-MM-DD --until=YYYY-MM-DD --restart)`);
-    console.error(`  ${'sync:incremental'.padEnd(18)} nightly incremental sync`);
+    console.error(`  ${'sync:incremental'.padEnd(18)} nightly incremental sync (--then-movers)`);
     console.error(`  ${'remap'.padEnd(18)} reapply config/apps.json to stored conversations`);
     console.error(`  ${'movers'.padEnd(18)} score the feed (--week=YYYY-MM-DD --no-classify --confirm-classifier --rebuild-ngrams)`);
+    console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }

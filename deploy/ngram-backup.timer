@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the ngram-intercom SQLite backup every night
+
+[Timer]
+OnCalendar=*-*-* 04:45:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=ngram-backup.service
+
+[Install]
+WantedBy=timers.target

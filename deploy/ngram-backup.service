@@ -1,0 +1,28 @@
+[Unit]
+Description=ngram-intercom SQLite backup (VACUUM INTO, verified, 14 day rotation)
+
+[Service]
+Type=oneshot
+User=ngram
+Group=ngram
+WorkingDirectory=/opt/ngram-intercom
+EnvironmentFile=/etc/ngram-intercom/ngram.env
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/ngram-intercom
+Environment=BACKUP_DIR=/var/backups/ngram-intercom
+Environment=BACKUP_KEEP_DAYS=14
+UMask=0077
+ExecStart=/usr/bin/node dist/cli.js backup
+TimeoutStartSec=30min
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/ngram-intercom /var/backups/ngram-intercom

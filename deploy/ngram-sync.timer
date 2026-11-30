@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the ngram-intercom sync and feed scoring every night
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=ngram-sync.service
+
+[Install]
+WantedBy=timers.target

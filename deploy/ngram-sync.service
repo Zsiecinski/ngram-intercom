@@ -1,0 +1,28 @@
+[Unit]
+Description=ngram-intercom nightly sync from Intercom, then score the feed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ngram
+Group=ngram
+WorkingDirectory=/opt/ngram-intercom
+EnvironmentFile=/etc/ngram-intercom/ngram.env
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/ngram-intercom
+# Exit code: 0 ok, 1 when any conversation failed, 3 when stopped. A failure is also a sync_runs row.
+ExecStart=/usr/bin/node dist/cli.js sync:incremental --then-movers
+TimeoutStartSec=3h
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/ngram-intercom
