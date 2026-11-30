@@ -42,3 +42,13 @@ Nothing recorded yet. First entries arrive in Phase 1 (live call) and Phase 2 (d
 - `conversation_rating.rating` can be `null` inside a non-null rating object (requested, not given).
 - Tickets are returned by `GET /conversations/{id}` with this token (no 401).
 - No part came back with `part_type = "unknown"` in 7,122 parts.
+
+## Part counts and paging (Phase 4 dry run, 2026-11-30)
+
+- `statistics.count_conversation_parts` differs from the number of parts returned by one in either
+  direction on live data. It cannot be used to decide whether parts are missing. The fetcher pages
+  only when the default response holds 500 parts (the cap) or the statistic is above 501.
+- Paging works on 2.18: `page` + `per_page` (default 20, max 500) returns parts oldest first.
+  `conversation_parts.pages` is `{type, next, page, per_page, total_pages}` where `next` is a full
+  URL string or null, and `conversation_parts.total_count` is the size of that page, not the total.
+- Without `page`, the response has no `pages` key at all.

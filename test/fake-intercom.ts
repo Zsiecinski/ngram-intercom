@@ -88,11 +88,11 @@ export class FakeIntercom {
         const per = Number(url.searchParams.get('per_page') ?? 20);
         const p = Number(page);
         const slice = all.slice((p - 1) * per, p * per);
-        const pages = p * per < all.length ? { next: { page: p + 1 }, page: p, per_page: per } : { page: p, per_page: per };
-        return this.json(200, { ...c, conversation_parts: { conversation_parts: slice, total_count: all.length, pages } });
+        const pages = { type: 'pages', next: p * per < all.length ? `https://api.intercom.io${path}?page=${p + 1}&per_page=${per}` : null, page: p, per_page: per, total_pages: Math.ceil(all.length / per) };
+        return this.json(200, { ...c, conversation_parts: { conversation_parts: slice, total_count: slice.length, pages } });
       }
       // Default: the 500 most recent parts.
-      return this.json(200, { ...c, statistics: { count_conversation_parts: all.length }, conversation_parts: { conversation_parts: all.slice(-500), total_count: all.length } });
+      return this.json(200, { ...c, statistics: { count_conversation_parts: all.length + 1 }, conversation_parts: { conversation_parts: all.slice(-500), total_count: Math.min(all.length, 500) } });
     }
 
     const contactMatch = /^\/contacts\/([^/]+)$/.exec(path);

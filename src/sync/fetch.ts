@@ -33,21 +33,27 @@ function nextPage(pages: unknown, current: number): number | null {
 export async function fetchFullConversation(client: IntercomClient, id: string): Promise<FetchedConversation> {
   const conv = await client.getConversation(id, { display_as: 'plaintext' });
   const got = conv.conversation_parts?.conversation_parts ?? [];
-  const total = Math.max(Number(conv.statistics?.count_conversation_parts ?? 0), Number(conv.conversation_parts?.total_count ?? 0));
-  const needsPaging = total > DEFAULT_PART_LIMIT || total > got.length;
+  // statistics.count_conversation_parts is off by one from the real part count on live data
+  // (see docs/API_NOTES.md), so the only reliable signal is hitting the 500 part cap.
+  const stat = Number(conv.statistics?.count_conversation_parts ?? 0);
+  const needsPaging = got.length >= DEFAULT_PART_LIMIT || stat > DEFAULT_PART_LIMIT + 1;
   if (!needsPaging) return { conv, partsTruncated: false, pagesFetched: 1 };
 
   const byId = new Map<string, ConversationPart>();
   let page = 1;
   let pagesFetched = 1;
+  let complete = false;
   try {
-    for (let guard = 0; guard < 200; guard++) {
+    for (let guard = 0; guard < 400; guard++) {
       const chunk = await client.getConversation(id, { display_as: 'plaintext', page, per_page: DEFAULT_PART_LIMIT });
       pagesFetched += 1;
       const parts = chunk.conversation_parts?.conversation_parts ?? [];
       for (const p of parts) byId.set(String(p.id), p);
       const next = nextPage(chunk.conversation_parts?.pages, page);
-      if (parts.length === 0 || next === null || next <= page) break;
+      if (parts.length === 0 || next === null || next <= page) {
+        complete = true;
+        break;
+      }
       page = next;
     }
   } catch (err) {
@@ -60,9 +66,9 @@ export async function fetchFullConversation(client: IntercomClient, id: string):
   const all = [...byId.values()].sort((a, b) => Number(a.created_at ?? 0) - Number(b.created_at ?? 0));
   const merged: ConversationDetail = {
     ...conv,
-    conversation_parts: { ...(conv.conversation_parts ?? {}), conversation_parts: all, total_count: Math.max(total, all.length) },
+    conversation_parts: { ...(conv.conversation_parts ?? {}), conversation_parts: all, total_count: all.length },
   };
-  return { conv: merged, partsTruncated: all.length < total, pagesFetched };
+  return { conv: merged, partsTruncated: !complete, pagesFetched };
 }
 
 interface RawContact {
