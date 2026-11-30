@@ -276,26 +276,33 @@ function cleanPhrase(gram: string, lists: WordLists): boolean {
  * Top phrases for every topic: phrases common inside the topic and uncommon in the rest of the
  * app (a TF-IDF over topics). Two and three word phrases are preferred over single words.
  */
+/**
+ * A phrase must come from at least this many shops to describe a topic. A person's name or a
+ * store's name is used by one shop, so this keeps both out of titles and out of anything sent
+ * to the naming API.
+ */
+export const PHRASE_MIN_SHOPS = 3;
+
 export function computeTopicPhrases(db: Db, lists: AnyLists, p: TopicParams = TOPIC_PARAMS): number {
   const rows = db
     .prepare(
-      `SELECT c.id, c.app_key, c.topic_id, COALESCE(c.language, 'und') AS lang, m.text
+      `SELECT c.id, c.app_key, c.topic_id, COALESCE(c.language, 'und') AS lang, COALESCE(c.shop_key, c.contact_hash, c.id) AS shop, m.text
        FROM conversations c JOIN messages m ON m.conversation_id = c.id
        WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND m.is_dup = 0 AND m.seq < 3 ORDER BY c.id, m.seq`,
     )
-    .iterate() as IterableIterator<{ id: string; app_key: string; topic_id: number | null; lang: string; text: string }>;
+    .iterate() as IterableIterator<{ id: string; app_key: string; topic_id: number | null; lang: string; shop: string; text: string }>;
   const appDf = new Map<string, Map<string, number>>();
   const appN = new Map<string, number>();
-  const topicTf = new Map<number, Map<string, { n: number; count: number }>>();
+  const topicTf = new Map<number, Map<string, { n: number; count: number; shops: Set<string> }>>();
   const topicSize = new Map<number, number>();
-  const flush = (conv: { app_key: string; topic_id: number | null; lang: string } | null, texts: string[]) => {
+  const flush = (conv: { app_key: string; topic_id: number | null; lang: string; shop: string } | null, texts: string[]) => {
     if (!conv) return;
     const l = resolveLists(lists, conv.lang);
     const grams = conversationGrams([requestText(texts)], l);
     let df = appDf.get(conv.app_key);
     if (!df) appDf.set(conv.app_key, (df = new Map()));
     appN.set(conv.app_key, (appN.get(conv.app_key) ?? 0) + 1);
-    let tf: Map<string, { n: number; count: number }> | undefined;
+    let tf: Map<string, { n: number; count: number; shops: Set<string> }> | undefined;
     if (conv.topic_id !== null) {
       tf = topicTf.get(conv.topic_id);
       if (!tf) topicTf.set(conv.topic_id, (tf = new Map()));
@@ -306,12 +313,14 @@ export function computeTopicPhrases(db: Db, lists: AnyLists, p: TopicParams = TO
       df.set(gram, (df.get(gram) ?? 0) + 1);
       if (tf) {
         const e = tf.get(gram);
-        if (e) e.count += 1;
-        else tf.set(gram, { n, count: 1 });
+        if (e) {
+          e.count += 1;
+          if (e.shops.size < PHRASE_MIN_SHOPS) e.shops.add(conv.shop);
+        } else tf.set(gram, { n, count: 1, shops: new Set([conv.shop]) });
       }
     }
   };
-  let current: { id: string; app_key: string; topic_id: number | null; lang: string } | null = null;
+  let current: { id: string; app_key: string; topic_id: number | null; lang: string; shop: string } | null = null;
   let texts: string[] = [];
   for (const r of rows) {
     if (!current || current.id !== r.id) {
@@ -335,7 +344,7 @@ export function computeTopicPhrases(db: Db, lists: AnyLists, p: TopicParams = TO
       const total = appN.get(app) ?? 1;
       const floor = Math.max(2, Math.ceil(size * 0.08));
       const scored = [...tf.entries()]
-        .filter(([, e]) => e.count >= floor)
+        .filter(([, e]) => e.count >= floor && e.shops.size >= PHRASE_MIN_SHOPS)
         .map(([gram, e]) => ({ gram, n: e.n, count: e.count, score: (e.count / size) * Math.log(1 + total / (df.get(gram) ?? 1)) * (e.n >= 2 ? 1.6 : 1) }))
         .sort((a, b) => b.score - a.score)
         .slice(0, 40);

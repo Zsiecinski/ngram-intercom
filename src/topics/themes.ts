@@ -248,15 +248,15 @@ export async function flagNoise(db: Db, opts: { classify?: NoiseFn; model: strin
 
 /** Names themes without a title from their topics' titles. Falls back to the largest topic's title. */
 export async function nameThemes(db: Db, appNames: Map<string, string>, opts: { name?: ThemeNameFn; model: string; rename?: boolean; logger?: Logger }, now: number): Promise<{ named: number; fallback: number; sent: number }> {
-  const themes = db.prepare(`SELECT id, app_key, title_source FROM themes ${opts.rename ? '' : "WHERE title IS NULL OR title_source = 'topic'"}`).all() as Array<{ id: number; app_key: string; title_source: string | null }>;
-  const members = db.prepare('SELECT title, size, label FROM topics WHERE theme_id = ? AND title IS NOT NULL ORDER BY size DESC');
+  const themes = db.prepare(`SELECT id, app_key, title_source FROM themes ${opts.rename ? '' : "WHERE title IS NULL OR title_source IN ('topic', 'phrases')"}`).all() as Array<{ id: number; app_key: string; title_source: string | null }>;
+  const members = db.prepare('SELECT title, size, label, title_source FROM topics WHERE theme_id = ? AND title IS NOT NULL ORDER BY size DESC');
   const save = db.prepare('UPDATE themes SET title = ?, label = ?, title_source = ?, updated_at = ? WHERE id = ?');
   const result = { named: 0, fallback: 0, sent: 0 };
-  const prepared = themes.map((t) => ({ ...t, topics: members.all(t.id) as Array<{ title: string; size: number; label: string | null }> })).filter((t) => t.topics.length > 0);
+  const prepared = themes.map((t) => ({ ...t, topics: members.all(t.id) as Array<{ title: string; size: number; label: string | null; title_source: string | null }> })).filter((t) => t.topics.length > 0);
   db.transaction(() => {
     for (const t of prepared) {
       if (t.title_source !== null && !opts.rename) continue;
-      save.run(t.topics[0]!.title.replace(/^Unclear:\s*/i, '').replace(/^./, (c) => c.toUpperCase()), t.topics[0]!.label, 'topic', now, t.id);
+      save.run(t.topics[0]!.title.replace(/^Unclear:\s*/i, '').replace(/^./, (c) => c.toUpperCase()), t.topics[0]!.label, t.topics[0]!.title_source === 'phrases' ? 'phrases' : 'topic', now, t.id);
       result.fallback += 1;
     }
   })();

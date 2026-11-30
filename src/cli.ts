@@ -136,12 +136,17 @@ async function topicsCommand(opts: Record<string, string>): Promise<Record<strin
   const { claudeNameTopics, nameTopics } = await import('./topics/name.js');
   const { applyTopicKinds, assignThemes, claudeNameThemes, claudeNoise, fitThemes, flagNoise, nameThemes } = await import('./topics/themes.js');
   const { loadClassifierConfig } = await import('./movers/classify.js');
-  const { rebuildNgramWeekly, rebuildWeeklyTotals } = await import('./ingest/aggregate.js');
+  const { rebuildNgramWeekly, rebuildWeeklyTotals, reclassifyKinds } = await import('./ingest/aggregate.js');
   const { syncAppsToDb } = await import('./ingest/apps.js');
   const db = openDb(dbPath(config.dataDir));
   try {
     const apps = loadAppsConfig('config/apps.json');
     syncAppsToDb(db, apps);
+    // --reflag starts the noise flags over: conversations moved out of the corpus come back first.
+    if (opts.reflag === 'true') {
+      db.prepare('UPDATE topics SET noise = NULL, noise_source = NULL').run();
+      reclassifyKinds(db);
+    }
     const logger = createLogger(config.logLevel);
     const lists = wordListsByLanguage('config');
     const now = Math.floor(Date.now() / 1000);
@@ -164,7 +169,10 @@ async function topicsCommand(opts: Record<string, string>): Promise<Record<strin
     }, now);
     const noise = await flagNoise(db, { classify: useApi ? claudeNoise : undefined, model, redo: opts['reflag'] === 'true', logger }, now);
     const moved = applyTopicKinds(db);
-    if (moved.changed > 0) {
+    if (opts.reflag === 'true') {
+      rebuildWeeklyTotals(db);
+      rebuildNgramWeekly(db, lists);
+    } else if (moved.changed > 0) {
       rebuildWeeklyTotals(db, moved.weeks);
       rebuildNgramWeekly(db, lists, moved.weeks);
     }
@@ -211,7 +219,9 @@ async function insightsCommand(opts: Record<string, string>): Promise<Record<str
     const last = opts.week ?? lastCompleteWeek(now);
     const count = Math.max(1, Number(opts.weeks ?? 1) || 1);
     const weeks = Array.from({ length: count }, (_, i) => shiftWeek(last, -(count - 1 - i)));
-    out.weeks = weeks.map((week) => runInsights({ db, week, params, model: DEFAULT_MODEL, now }));
+    const { ArticleIndex } = await import('./insights/articles.js');
+    const articles = new ArticleIndex(db, DEFAULT_MODEL, params);
+    out.weeks = weeks.map((week) => runInsights({ db, week, params, model: DEFAULT_MODEL, now, articles }));
     out.seconds = Math.round((Date.now() - t0) / 1000);
     out.rssMb = Math.round(process.memoryUsage().rss / 1048576);
     return out;

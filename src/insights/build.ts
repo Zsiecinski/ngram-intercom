@@ -239,6 +239,8 @@ export interface BuildOptions {
   /** Embedding model whose vectors are used for the help article check. */
   model: string;
   now: number;
+  /** Built once and reused when several weeks are scored in one run. */
+  articles?: ArticleIndex;
 }
 
 export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; result: BuildResult } {
@@ -248,9 +250,12 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
   const firstWeek = new Map((db.prepare('SELECT id, first_week FROM topics WHERE first_week IS NOT NULL').all() as Array<{ id: number; first_week: string }>).map((t) => [t.id, t.first_week]));
   const candidates = detect(convs, week, p, firstWeek);
   const appNames = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
-  const themes = new Map((db.prepare('SELECT id, title, label FROM themes').all() as Array<{ id: number; title: string | null; label: string | null }>).map((t) => [t.id, t]));
-  const topics = new Map((db.prepare('SELECT id, title, label FROM topics').all() as Array<{ id: number; title: string | null; label: string | null }>).map((t) => [t.id, t]));
-  const articles = new ArticleIndex(db, opts.model, p);
+  const themes = new Map((db.prepare('SELECT id, title, label, title_source AS source FROM themes').all() as Array<{ id: number; title: string | null; label: string | null; source: string | null }>).map((t) => [t.id, t]));
+  const topics = new Map((db.prepare('SELECT id, title, label, title_source AS source FROM topics').all() as Array<{ id: number; title: string | null; label: string | null; source: string | null }>).map((t) => [t.id, t]));
+  // Titles made from raw phrases are only trusted when no naming model is in use at all.
+  const namingOn = [...topics.values()].some((t) => t.source?.startsWith('claude'));
+  const clear = (t: { title: string | null; source: string | null } | undefined) => !!t?.title && !/^Unclear/i.test(t.title) && (!namingOn || t.source !== 'phrases');
+  const articles = opts.articles ?? new ArticleIndex(db, opts.model, p);
   const prevWeek = shiftWeek(week, -1);
   const previous = new Map((db.prepare("SELECT key, data_json FROM insights WHERE week = ? AND status = 'shown'").all(prevWeek) as Array<{ key: string; data_json: string }>).map((r) => [r.key, (JSON.parse(r.data_json) as InsightData).weeksRunning ?? 1]));
   const insights: StoredInsight[] = [];
@@ -262,14 +267,14 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
     const handlingLed = HANDLING_KINDS.has(primary.kind);
     const main = handlingLed ? c.numbers.window : c.numbers.week;
     const theme = c.theme !== null ? themes.get(c.theme) : undefined;
-    const named = c.topics.map((t) => ({ id: t.id, title: topics.get(t.id)?.title ?? `Topic ${t.id}`, n: t.n, nWeek: t.nWeek }));
+    const named = c.topics.filter((t) => clear(topics.get(t.id))).map((t) => ({ id: t.id, title: topics.get(t.id)!.title!, n: t.n, nWeek: t.nWeek }));
 
     // A single clearly named topic behind most of a theme's requests is named on the insight.
     let focus: InsightData['focus'] = null;
     if (c.level === 'theme') {
       const top = [...named].sort((a, b) => (handlingLed ? b.n - a.n : b.nWeek - a.nWeek))[0];
       const share = top ? (handlingLed ? top.n : top.nWeek) / Math.max(1, main.n) : 0;
-      if (top && share >= p.focusShare && !/^Unclear/i.test(top.title)) focus = { topic: top.id, title: top.title };
+      if (top && share >= p.focusShare) focus = { topic: top.id, title: top.title };
     }
 
     let title: string;
@@ -277,7 +282,7 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
     if (c.level === 'app') title = `${appName}: ${c.numbers.week.n > c.numbers.expected ? 'more' : 'fewer'} requests than usual`;
     else if (c.level === 'language') title = `${langName(c.lang ?? '')}-language requests in ${appName}`;
     else {
-      title = focus?.title ?? theme?.title ?? named[0]?.title ?? 'Unnamed theme';
+      title = focus?.title ?? (clear(theme) ? theme!.title! : (named[0]?.title ?? ''));
       label = (focus ? topics.get(focus.topic)?.label : theme?.label) ?? null;
     }
 
@@ -288,17 +293,20 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
     const why: string[] = [];
     for (const s of c.signals) if (s !== primary) why.push(signalText(s.kind, c, appName, p));
     if (c.level === 'language' || c.level === 'app') {
-      const top = [...named].sort((a, b) => b.nWeek - a.nWeek).filter((t) => t.nWeek > 0 && !/^Unclear/i.test(t.title)).slice(0, 3);
+      const top = [...named].sort((a, b) => b.nWeek - a.nWeek).filter((t) => t.nWeek > 0).slice(0, 3);
       if (top.length) why.push(`${c.level === 'language' ? 'They are mostly about' : 'The largest topics this week'}: ${top.map((t) => `${t.title} (${t.nWeek})`).join('; ')}.`);
     }
     if (focus) why.push(`Mostly one topic: "${focus.title}".`);
     else if (c.level === 'theme' && named.length > 1) {
-      const top = [...named].sort((a, b) => (handlingLed ? b.n - a.n : b.nWeek - a.nWeek)).filter((t) => !/^Unclear/i.test(t.title)).slice(0, 3);
+      const top = [...named].sort((a, b) => (handlingLed ? b.n - a.n : b.nWeek - a.nWeek)).slice(0, 3);
       if (top.length) why.push(`Spread over several topics, led by: ${top.map((t) => `${t.title} (${handlingLed ? t.n : t.nWeek})`).join('; ')}.`);
     }
     if (c.level === 'theme' && dominantLang) why.push(`${dominantLang.n} of ${dominantLang.of} are in ${langName(dominantLang.code)}.`);
     if (concentrated) why.push(`${main.topShop} of ${main.n} came from one shop.`);
-    for (const e of events) why.push(e.when === 'this week' ? `The week included ${e.label} (${shortDay(e.date)}).` : `${e.label} (${shortDay(e.date)}) is the week after.`);
+    // The calendar only explains changes in volume, not how requests were handled.
+    if (!handlingLed && primary.kind !== 'language_shift') {
+      for (const e of events) if (e.when === 'this week' || c.level === 'app') why.push(e.when === 'this week' ? `The week included ${e.label} (${shortDay(e.date)}).` : `${e.label} (${shortDay(e.date)}) is the week after.`);
+    }
 
     const gap = c.level === 'app' ? ({ status: 'unchecked', articles: [], locales: [], checked: -1 } as GapResult) : articles.check(c.app, requestVectors(db, opts.model, c.windowIds));
     const langGap = !!dominantLang && gap.checked > 0 && !gap.locales.includes(dominantLang.code);
@@ -332,10 +340,12 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
       topics: named.slice(0, 8), focus, events,
       weekIds: c.weekIds.slice(0, 300), windowIds: c.windowIds.slice(0, 300), weeksRunning,
     };
+    const unnamed = title === '';
+    if (unnamed) title = theme?.title ?? 'Unnamed theme';
     const below = shops < p.floorApp;
     insights.push({
       week, app: c.app, key: c.key, kind: primary.kind, impact, shops,
-      status: below ? 'hidden' : 'shown', reason: below ? `fewer than ${p.floorApp} shops` : null,
+      status: below || unnamed ? 'hidden' : 'shown', reason: below ? `fewer than ${p.floorApp} shops` : unnamed ? 'the topic has no clear name' : null,
       title, confidence: level, action: actionKey, continuing: weeksRunning > 1, data,
     });
   }
