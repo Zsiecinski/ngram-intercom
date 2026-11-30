@@ -107,6 +107,7 @@ export interface Matches {
 export interface EventRow {
   id: number;
   date: string;
+  endDate?: string | null;
   label: string;
   kind: string;
   app: string | null;
@@ -116,6 +117,81 @@ export interface EventRow {
 export interface TermGroup {
   name: string;
   terms: string[];
+}
+
+export interface Insight {
+  id: number;
+  key: string;
+  app: string;
+  kind: string;
+  tag: string;
+  title: string;
+  label: string | null;
+  impact: number;
+  shops: number;
+  confidence: { level: 'high' | 'medium' | 'low'; reasons: string[] };
+  action: { key: string; text: string };
+  continuing: boolean;
+  weeksRunning: number;
+  what: string;
+  why: string[];
+  handling: string;
+  gap: { status: string; text: string; articles: Array<{ title: string; url: string | null; locale: string | null; requests: number }> };
+  signals: Array<{ kind: string; tag: string }>;
+  numbers: { week: number; shops: number; expected: number; window: number; windowWeeks: number; small: boolean };
+  series: Array<{ week: string; n: number }>;
+  scope: 'week' | 'window';
+  conversations: number;
+  theme: number | null;
+  lang: string | null;
+  level: 'theme' | 'app' | 'language';
+  topics: Array<{ id: number; title: string; n: number; nWeek: number }>;
+  examples: Array<{ date: string; lang: string; segment: string; snippet: string; intercomUrl: string }>;
+  feedback: { useful: boolean; reason: string | null } | null;
+}
+
+export interface InsightFeed {
+  week: string;
+  weekEnd: string;
+  lastCompleteWeek: string;
+  app: string;
+  apps: string[];
+  computedAt: number | null;
+  floor: number;
+  topCount: number;
+  brief: { conversations: number; shops: number; bullets: string[]; perApp: Array<{ app: string; name: string; conversations: number; change: number | null; top: string | null }> } | null;
+  insights: Insight[];
+  continuing: Insight[];
+  hidden: Array<{ key: string; app: string; title: string; tag: string; shops: number; reason: string }>;
+  feedbackReasons: string[];
+  events: Array<{ date: string; endDate: string; label: string }>;
+}
+
+export interface InsightConversations {
+  title: string;
+  total: number;
+  shops: number;
+  page: number;
+  perPage: number;
+  rows: Array<{ id: string; date: string; app: string; lang: string; segment: string; rating: number | null; shop: string | null; topic: string | null; snippet: string; intercomUrl: string }>;
+}
+
+export interface GroupList {
+  themes: Array<{ id: number; app: string; title: string; label: string | null; size: number; topics: number }>;
+  topics: Array<{ theme: number; id: number; app: string; title: string; label: string | null; size: number }>;
+}
+
+export interface GroupSeries {
+  weeks: string[];
+  series: Array<{ key: string; label: string; app: string; kind: string; points: Array<{ n: number; N: number; shops: number }> }>;
+  related?: Array<{ kind: 'theme' | 'topic'; id: number; title: string; app: string; similarity: number }>;
+  note?: string;
+}
+
+export interface PlainConversations {
+  total: number;
+  shops: number;
+  rows: Array<{ id: string; date: string; app: string; segment: string; rating: number | null; lang: string; snippet: string; intercomUrl: string }>;
 }
 
 export class ApiError extends Error {}
@@ -151,6 +227,14 @@ export const api = {
     request<{ status: string }>('POST', `/api/phrases/${encodeURIComponent(gram)}/${action}`, body),
   series: (query: string) => request<SeriesResponse>('GET', `/api/series${query}`),
   matches: (query: string) => request<Matches>('GET', `/api/matches${query}`),
+  insights: (p: { app?: string; week?: string }) => request<InsightFeed>('GET', `/api/insights${qs(p)}`),
+  insightConversations: (p: { week: string; key: string; scope: string; page: number }) => request<InsightConversations>('GET', `/api/insights/conversations${qs(p)}`),
+  feedback: (body: { week: string; key: string; useful: boolean | null; reason?: string | null }) => request<{ feedback: Insight['feedback'] }>('POST', '/api/insights/feedback', body),
+  groupList: (p: { app?: string }) => request<GroupList>('GET', `/api/groups${qs(p)}`),
+  groupSeries: (query: string) => request<GroupSeries>('GET', `/api/groups/series${query}`),
+  meaningSeries: (query: string) => request<GroupSeries>('GET', `/api/meaning/series${query}`),
+  meaningConversations: (query: string) => request<PlainConversations>('GET', `/api/meaning/conversations${query}`),
+  groupConversations: (query: string) => request<PlainConversations>('GET', `/api/groups/conversations${query}`),
   events: () => request<{ events: EventRow[]; kinds: string[] }>('GET', '/api/events'),
   addEvent: (e: Omit<EventRow, 'id'>) => request<EventRow>('POST', '/api/events', e),
   deleteEvent: (id: number) => request<void>('DELETE', `/api/events/${id}`),

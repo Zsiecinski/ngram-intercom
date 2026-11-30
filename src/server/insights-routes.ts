@@ -1,0 +1,175 @@
+// The insight feed: the weekly brief, insight cards, the conversations behind them, feedback,
+// and weekly series for themes and topics. Everything is read from what the nightly job stored.
+import type { FastifyRequest } from 'fastify';
+import { CORPUS } from '../ingest/aggregate.js';
+import type { Brief, InsightData } from '../insights/build.js';
+import { type InsightParams, loadInsightParams, shiftWeek } from '../insights/detect.js';
+import { lastCompleteWeek } from '../query/engine.js';
+import { HttpError, type RouteModule } from './app.js';
+
+type Query = Record<string, string | undefined>;
+
+interface Row {
+  id: number;
+  week: string;
+  app_key: string;
+  key: string;
+  kind: string;
+  impact: number;
+  shops: number;
+  status: string;
+  reason: string | null;
+  title: string;
+  confidence: string;
+  action: string;
+  continuing: number;
+  data_json: string;
+}
+
+export const FEEDBACK_REASONS = ['Not a real change', 'Already knew this', 'Wrong grouping', 'Too small to matter', 'Nothing to act on'];
+
+const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function insightsRoutes(params: InsightParams = loadInsightParams()): RouteModule {
+  return (app, ctx) => {
+    const { db } = ctx;
+    const firstText = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 1');
+    const conv = db.prepare("SELECT id, day, app_key AS app, COALESCE(language, 'und') AS lang, segment, rating, shop_id AS shop, topic_sim AS sim, topic_id AS topic FROM conversations WHERE id = ?");
+    const snippet = (id: string, max = 280) => {
+      const text = ((firstText.get(id) as { text: string } | undefined)?.text ?? '').replace(/\s*\n\s*/g, ' / ');
+      return text.length > max ? `${text.slice(0, max)} ...` : text;
+    };
+
+    const weekOf = (q: Query): string => {
+      const week = q.week && q.week !== '' ? q.week : lastCompleteWeek(ctx.now());
+      if (!WEEK_RE.test(week)) throw new HttpError(400, 'week must look like 2026-11-23');
+      return week;
+    };
+    const appOf = (q: Query): string => {
+      const key = q.app && q.app !== '' ? q.app : 'all';
+      if (key !== 'all' && !ctx.appKeys().includes(key)) throw new HttpError(400, `Unknown app "${key}"`);
+      return key;
+    };
+
+    const present = (r: Row, feedback: Map<string, { useful: number; reason: string | null }>) => {
+      const d = JSON.parse(r.data_json) as InsightData;
+      const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'repeat_contact';
+      const ids = handlingLed ? d.windowIds : d.weekIds;
+      // Examples: the requests closest to the centre of their topic say most clearly what it is about.
+      const examples = ids
+        .map((id) => conv.get(id) as { id: string; day: string; lang: string; segment: string; sim: number | null } | undefined)
+        .filter((c): c is NonNullable<typeof c> => !!c)
+        .sort((a, b) => (b.sim ?? 0) - (a.sim ?? 0))
+        .slice(0, 3)
+        .map((c) => ({ date: c.day, lang: c.lang, segment: c.segment, snippet: snippet(c.id, 240), intercomUrl: ctx.intercomUrl(c.id) }));
+      const fb = feedback.get(r.key);
+      return {
+        id: r.id, key: r.key, app: r.app_key, kind: r.kind, tag: d.tag, title: r.title, label: d.label, impact: r.impact, shops: r.shops,
+        status: r.status, reason: r.reason, confidence: d.confidence, action: d.action, continuing: r.continuing === 1, weeksRunning: d.weeksRunning,
+        what: d.what, why: d.why, handling: d.handling.text, gap: { status: d.gap.status, text: d.gap.text, articles: d.gap.articles.slice(0, 2) },
+        signals: d.signals.map((s) => ({ kind: s.kind, tag: s.tag })),
+        numbers: { week: d.numbers.week.n, shops: d.numbers.week.shops, expected: d.numbers.expected, window: d.numbers.window.n, windowWeeks: d.numbers.windowWeeks, small: d.numbers.small },
+        series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,
+        theme: d.theme, lang: d.lang, level: d.level, topics: d.topics.slice(0, 5), examples,
+        feedback: fb ? { useful: fb.useful === 1, reason: fb.reason } : null,
+      };
+    };
+
+    app.get('/api/insights', async (req: FastifyRequest<{ Querystring: Query }>) => {
+      const week = weekOf(req.query);
+      const appKey = appOf(req.query);
+      const floor = appKey === 'all' ? params.floorAll : params.floorApp;
+      const rows = db.prepare(`SELECT * FROM insights WHERE week = ? ${appKey === 'all' ? '' : 'AND app_key = ?'} ORDER BY impact DESC`).all(...(appKey === 'all' ? [week] : [week, appKey])) as Row[];
+      const feedback = new Map((db.prepare('SELECT key, useful, reason FROM insight_feedback WHERE week = ?').all(week) as Array<{ key: string; useful: number; reason: string | null }>).map((f) => [f.key, f]));
+      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor);
+      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor));
+      const briefRow = db.prepare('SELECT data_json FROM briefs WHERE week = ? AND app_key = ?').get(week, appKey) as { data_json: string } | undefined;
+      const computed = (db.prepare('SELECT MAX(created_at) AS at FROM insights WHERE week = ?').get(week) as { at: number | null }).at;
+      const apps = (db.prepare(`SELECT app_key AS app, COUNT(*) AS n FROM conversations WHERE ${CORPUS} AND week = ? GROUP BY app_key ORDER BY n DESC`).all(week) as Array<{ app: string; n: number }>).map((r) => r.app);
+      const order = ctx.appKeys();
+      return {
+        week, weekEnd: new Date(Date.parse(`${week}T00:00:00Z`) + 6 * 86400_000).toISOString().slice(0, 10),
+        lastCompleteWeek: lastCompleteWeek(ctx.now()), app: appKey,
+        apps: order.filter((k) => apps.includes(k) || rows.some((r) => r.app_key === k)),
+        computedAt: computed, floor, topCount: params.topPerTab,
+        brief: briefRow ? (JSON.parse(briefRow.data_json) as Brief) : null,
+        insights: visible.filter((r) => r.continuing === 0).map((r) => present(r, feedback)),
+        continuing: visible.filter((r) => r.continuing === 1).map((r) => present(r, feedback)),
+        hidden: hidden.map((r) => ({ key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: r.status === 'hidden' ? (r.reason ?? 'hidden') : `fewer than ${floor} shops (shown on the app tab)` })),
+        feedbackReasons: FEEDBACK_REASONS,
+        events: db.prepare('SELECT date, COALESCE(end_date, date) AS endDate, label FROM events WHERE date <= ? AND COALESCE(end_date, date) >= ? ORDER BY date').all(shiftWeek(week, 1), week),
+      };
+    });
+
+    app.get('/api/insights/conversations', async (req: FastifyRequest<{ Querystring: Query }>) => {
+      const week = weekOf(req.query);
+      const row = db.prepare('SELECT data_json, title FROM insights WHERE week = ? AND key = ?').get(week, String(req.query.key ?? '')) as { data_json: string; title: string } | undefined;
+      if (!row) throw new HttpError(404, 'Insight not found');
+      const d = JSON.parse(row.data_json) as InsightData;
+      const ids = req.query.scope === 'window' ? d.windowIds : d.weekIds;
+      const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+      const perPage = 15;
+      const all = ids
+        .map((id) => conv.get(id) as { id: string; day: string; app: string; lang: string; segment: string; rating: number | null; shop: string | null; topic: number | null } | undefined)
+        .filter((c): c is NonNullable<typeof c> => !!c)
+        .sort((a, b) => (a.day < b.day ? 1 : -1));
+      const topicTitle = db.prepare('SELECT title FROM topics WHERE id = ?');
+      return {
+        title: row.title, total: all.length, shops: new Set(all.map((c) => c.shop ?? c.id)).size, page, perPage,
+        rows: all.slice((page - 1) * perPage, page * perPage).map((c) => ({
+          id: c.id, date: c.day, app: c.app, lang: c.lang, segment: c.segment, rating: c.rating, shop: c.shop,
+          topic: c.topic !== null ? ((topicTitle.get(c.topic) as { title: string | null } | undefined)?.title ?? null) : null,
+          snippet: snippet(c.id), intercomUrl: ctx.intercomUrl(c.id),
+        })),
+      };
+    });
+
+    app.post('/api/insights/feedback', async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const week = String(b.week ?? '');
+      const key = String(b.key ?? '');
+      if (!WEEK_RE.test(week) || !db.prepare('SELECT 1 FROM insights WHERE week = ? AND key = ?').get(week, key)) throw new HttpError(404, 'Insight not found');
+      if (b.useful === null) {
+        db.prepare('DELETE FROM insight_feedback WHERE week = ? AND key = ?').run(week, key);
+        return { feedback: null };
+      }
+      if (typeof b.useful !== 'boolean') throw new HttpError(400, 'useful must be true, false or null');
+      const reason = b.reason ? String(b.reason).slice(0, 80) : null;
+      if (reason && !FEEDBACK_REASONS.includes(reason)) throw new HttpError(400, 'Unknown reason');
+      db.prepare('INSERT INTO insight_feedback (week, key, useful, reason, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (week, key) DO UPDATE SET useful = excluded.useful, reason = excluded.reason, created_at = excluded.created_at').run(week, key, b.useful ? 1 : 0, reason, ctx.now());
+      return { feedback: { useful: b.useful, reason } };
+    });
+
+    // ---- weekly series for themes and topics (chart view) ----
+    app.get('/api/groups', async (req: FastifyRequest<{ Querystring: Query }>) => {
+      const appKey = appOf(req.query);
+      const where = appKey === 'all' ? '' : 'AND th.app_key = ?';
+      const args = appKey === 'all' ? [] : [appKey];
+      const themes = db.prepare(`SELECT th.id, th.app_key AS app, th.title, th.label, COALESCE(SUM(t.size), 0) AS size, COUNT(t.id) AS topics FROM themes th LEFT JOIN topics t ON t.theme_id = th.id WHERE th.title IS NOT NULL ${where} GROUP BY th.id ORDER BY size DESC`).all(...args);
+      const topics = db.prepare(`SELECT th.id AS theme, t.id, t.app_key AS app, t.title, t.label, t.size FROM topics t JOIN themes th ON th.id = t.theme_id WHERE t.title IS NOT NULL ${where} ORDER BY t.size DESC`).all(...args);
+      return { themes, topics };
+    });
+
+    app.get('/api/groups/series', async (req: FastifyRequest<{ Querystring: Query }>) => {
+      const q = req.query;
+      const to = q.to && WEEK_RE.test(q.to) ? q.to : new Date(ctx.now() * 1000).toISOString().slice(0, 10);
+      const from = q.from && WEEK_RE.test(q.from) ? q.from : new Date(Date.parse(`${to}T00:00:00Z`) - 365 * 86400_000).toISOString().slice(0, 10);
+      const ids = (value: string | undefined) => (value ?? '').split(',').map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 8);
+      const weeks = (db.prepare(`SELECT DISTINCT week FROM conversations WHERE ${CORPUS} AND day >= ? AND day <= ? ORDER BY week`).all(from, to) as Array<{ week: string }>).map((r) => r.week);
+      const totals = new Map((db.prepare(`SELECT week, app_key AS app, COUNT(*) AS n FROM conversations WHERE ${CORPUS} AND day >= ? AND day <= ? GROUP BY week, app_key`).all(from, to) as Array<{ week: string; app: string; n: number }>).map((r) => [`${r.week}|${r.app}`, r.n]));
+      const series: Array<{ key: string; label: string; app: string; kind: 'theme' | 'topic'; points: Array<{ n: number; N: number; shops: number }> }> = [];
+      const add = (kind: 'theme' | 'topic', id: number) => {
+        const meta = (kind === 'theme' ? db.prepare('SELECT title, app_key AS app FROM themes WHERE id = ?') : db.prepare('SELECT title, app_key AS app FROM topics WHERE id = ?')).get(id) as { title: string | null; app: string } | undefined;
+        if (!meta) return;
+        const sql = kind === 'theme'
+          ? `SELECT c.week, COUNT(*) AS n, COUNT(DISTINCT c.shop_key) AS shops FROM conversations c JOIN topics t ON t.id = c.topic_id WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND t.theme_id = ? AND c.day >= ? AND c.day <= ? GROUP BY c.week`
+          : `SELECT week, COUNT(*) AS n, COUNT(DISTINCT shop_key) AS shops FROM conversations WHERE ${CORPUS} AND topic_id = ? AND day >= ? AND day <= ? GROUP BY week`;
+        const counts = new Map((db.prepare(sql).all(id, from, to) as Array<{ week: string; n: number; shops: number }>).map((r) => [r.week, r]));
+        series.push({ key: `${kind}:${id}`, label: meta.title ?? `${kind} ${id}`, app: meta.app, kind, points: weeks.map((w) => ({ n: counts.get(w)?.n ?? 0, shops: counts.get(w)?.shops ?? 0, N: totals.get(`${w}|${meta.app}`) ?? 0 })) });
+      };
+      for (const id of ids(q.themes)) add('theme', id);
+      for (const id of ids(q.topics)) add('topic', id);
+      return { weeks, series };
+    });
+  };
+}

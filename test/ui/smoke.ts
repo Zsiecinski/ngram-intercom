@@ -7,7 +7,11 @@ import { runMovers } from '../../src/movers/run.js';
 import { DEFAULT_PARAMS } from '../../src/movers/score.js';
 import { buildApp } from '../../src/server/app.js';
 import { moversRoutes } from '../../src/server/movers-routes.js';
-import { DEMO_NOW, DEMO_WEEK, seedDemo } from '../demo-seed.js';
+import { runInsights } from '../../src/insights/build.js';
+import { DEFAULT_INSIGHT_PARAMS, shiftWeek } from '../../src/insights/detect.js';
+import { insightsRoutes } from '../../src/server/insights-routes.js';
+import { meaningRoutes } from '../../src/server/meaning-routes.js';
+import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from '../demo-seed.js';
 import { lists } from '../fixtures.js';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -19,8 +23,10 @@ async function main(): Promise<void> {
   mkdirSync('test-results', { recursive: true });
   const db = seedDemo();
   runMovers(db, lists, DEFAULT_PARAMS, { week: DEMO_WEEK, apps: ['kiwi', 'evey', 'preorder'], now: DEMO_NOW });
+  seedDemoTopics(db);
+  for (const week of [shiftWeek(DEMO_WEEK, -1), DEMO_WEEK]) runInsights({ db, week, params: DEFAULT_INSIGHT_PARAMS, model: 'none', now: DEMO_NOW });
   db.prepare("INSERT INTO sync_runs (kind, started_at, finished_at, status, stats_json) VALUES ('incremental', ?, ?, 'ok', '{}')").run(DEMO_NOW - 600, DEMO_NOW - 500);
-  const app = buildApp({ db, intercomAppId: 'demoapp', minDenominator: 20, lists, webDir: 'web/dist', now: () => DEMO_NOW }, [moversRoutes]);
+  const app = buildApp({ db, intercomAppId: 'demoapp', minDenominator: 20, lists, webDir: 'web/dist', now: () => DEMO_NOW }, [moversRoutes, insightsRoutes(DEFAULT_INSIGHT_PARAMS), meaningRoutes('test-results')]);
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   const browser = await chromium.launch();
   const errors: string[] = [];
@@ -32,6 +38,41 @@ async function main(): Promise<void> {
 
     // ---- home ----
     await page.goto(address);
+    await page.waitForSelector('[data-testid="insight"]');
+    assert((await page.locator('[data-testid="brief"] li').count()) >= 3, 'the weekly brief has at least 3 points');
+    const firstTitle = await page.locator('[data-testid="insights"] [data-testid="insight"] h3').first().innerText();
+    assert(firstTitle === 'Checkout errors at payment', `the planted issue leads the insights (${firstTitle})`);
+    const titles = await page.locator('[data-testid="insight"] h3').allInnerTexts();
+    assert(!titles.includes('Inventory sync failing'), 'a burst from one shop is not shown as an insight');
+    assert((await page.locator('[data-testid="hidden-insights"] summary').innerText()).match(/\((\d+)\)/)?.[1] !== '0', 'hidden insights are listed with a count');
+    assert((await page.locator('[data-testid="insight"] .action').first().innerText()).startsWith('Suggested:'), 'each insight has a suggested action');
+    assert(await page.locator('[data-testid="insight"] .conf').count(), 'each insight has a confidence level');
+    await page.screenshot({ path: 'test-results/home.png', fullPage: true });
+
+    // ---- feedback persists ----
+    await page.locator('[data-testid="insight"]').first().locator('[data-testid="not-useful"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="insight"] [data-testid="not-useful"]')?.className.includes('primary'));
+    await page.reload();
+    await page.waitForSelector('[data-testid="insight"]');
+    assert((await page.locator('[data-testid="insight"]').first().locator('[data-testid="not-useful"]').getAttribute('class'))?.includes('primary'), 'feedback persists after reload');
+
+    // ---- conversations behind an insight ----
+    await page.locator('[data-testid="insight"]').first().locator('[data-testid="insight-conversations"]').click();
+    await page.waitForSelector('[data-testid="drawer"] [data-testid="intercom-link"]');
+    assert(/conversations from \d+ shops/.test(await page.locator('[data-testid="drawer"] [data-testid="matches-total"]').innerText()), 'an insight lists its conversations');
+    await page.locator('[data-testid="drawer"] header button').click();
+
+    // ---- an insight opens the chart with its theme line ----
+    await page.locator('[data-testid="insight"]').first().locator('[data-testid="insight-chart"]').click();
+    await page.waitForSelector('[data-testid="chart"] canvas');
+    assert(new URL(page.url()).searchParams.get('themes') !== null, 'the chart opens with the theme as a line');
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="stats"] .stat').length === 1);
+    await page.goBack();
+    await page.waitForSelector('[data-testid="insight"]');
+
+    // ---- the raw phrase table, collapsed by default ----
+    assert((await page.locator('[data-section="rising"]').count()) === 0, 'the raw phrase table is collapsed by default');
+    await page.locator('[data-testid="phrase-table"] summary').click();
     await page.waitForSelector('[data-section="rising"] tbody tr');
     for (const key of ['watchlist', 'rising', 'new', 'falling']) {
       assert(await page.locator(`[data-section="${key}"]`).count(), `home shows the ${key} section`);
@@ -39,7 +80,6 @@ async function main(): Promise<void> {
     assert((await page.locator('[data-section="rising"] tbody tr').first().getAttribute('data-gram')) === 'checkout error', 'the planted issue is the first Rising row');
     assert(await page.locator('[data-section="new"] tr[data-gram="apple pay button"]').count(), 'the planted new phrase is in New');
     assert((await page.locator('footer.status').innerText()).includes('conversations'), 'sync status footer is shown');
-    await page.screenshot({ path: 'test-results/home.png', fullPage: true });
 
     // ---- pin and mute persist after reload ----
     await page.locator('tr[data-gram="checkout error"] [data-testid="row-pin"]').click();
@@ -49,6 +89,7 @@ async function main(): Promise<void> {
     await page.locator(`[data-section="falling"] tr[data-gram="${muted}"] [data-testid="row-mute"]`).click();
     await page.waitForFunction((g) => !document.querySelector(`[data-section="falling"] tr[data-gram="${g}"]`), muted);
     await page.reload();
+    await page.locator('[data-testid="phrase-table"] summary').click();
     await page.waitForSelector('[data-section="rising"] tbody tr');
     assert(await page.locator('[data-section="watchlist"] tr[data-gram="checkout error"]').count(), 'pin persists after reload');
     assert((await page.locator(`[data-section="falling"] tr[data-gram="${muted}"]`).count()) === 0, 'mute persists after reload');

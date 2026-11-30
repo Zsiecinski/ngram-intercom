@@ -2,10 +2,10 @@ import { LineChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import { api, type EventRow, qs, type SeriesResponse, type TermGroup } from './api';
+import { api, type EventRow, type GroupSeries, qs, type SeriesResponse, type TermGroup } from './api';
 import type { Shell } from './main';
 import { matchList } from './matches';
-import { addDays, clear, esc, h, multiSelect, num, pct, SEGMENT_NAMES, shortDate } from './ui';
+import { addDays, clear, esc, h, LANGUAGE_NAMES, multiSelect, num, pct, SEGMENT_NAMES, shortDate } from './ui';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, CanvasRenderer]);
 
@@ -26,6 +26,11 @@ interface State {
   segments: string[];
   langs: string[];
   sel: string;
+  /** Theme and topic ids drawn as weekly lines. */
+  themes: string[];
+  topics: string[];
+  /** Treat the query as a meaning to look for, not as words. */
+  meaning: boolean;
 }
 
 function bucketOfDay(day: string, bucket: string): string {
@@ -55,7 +60,11 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
     segments: list('segments'),
     langs: list('langs'),
     sel: params.get('sel') ?? '',
+    themes: list('themes'),
+    topics: list('topics'),
+    meaning: params.get('meaning') === '1',
   };
+  const hasGroups = state.themes.length + state.topics.length > 0;
   const appName = (key: string) => meta.apps.find((a) => a.key === key)?.name ?? key;
 
   /** Every piece of view state lives in the URL, so a copied link reproduces the view. */
@@ -74,6 +83,9 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
       split: s.split,
       segments: s.segments.join(','),
       langs: s.langs.join(','),
+      themes: s.themes.join(','),
+      topics: s.topics.join(','),
+      meaning: s.meaning,
       sel: s.sel,
     })}`;
   const update = (patch: Partial<State>, keepSelection = false) => {
@@ -125,6 +137,21 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   all.addEventListener('change', () => update({ all: all.checked }));
   const split = h('input', { type: 'checkbox', checked: state.split, 'data-testid': 'split' });
   split.addEventListener('change', () => update({ split: split.checked }));
+  const meaning = h('input', { type: 'checkbox', checked: state.meaning, 'data-testid': 'meaning' });
+  meaning.addEventListener('change', () => update({ meaning: meaning.checked, bucket: 'week' }));
+  const themePicker = h('select', { 'aria-label': 'Add a theme line', 'data-testid': 'theme-picker' }, h('option', { value: '' }, 'Add a theme line...'));
+  themePicker.addEventListener('change', () => {
+    const [kind, id] = themePicker.value.split(':');
+    if (kind === 'theme' && id && !state.themes.includes(id)) update({ themes: [...state.themes, id], bucket: 'week' });
+    if (kind === 'topic' && id && !state.topics.includes(id)) update({ topics: [...state.topics, id], bucket: 'week' });
+  });
+  void api.groupList({ app: state.apps.length === 1 ? state.apps[0] : '' }).then((g) => {
+    for (const key of [...new Set(g.themes.map((t) => t.app))]) {
+      const group = h('optgroup', { label: appName(key) });
+      for (const t of g.themes.filter((x) => x.app === key).slice(0, 40)) group.append(h('option', { value: `theme:${t.id}` }, `${t.title} (${num(t.size)})`));
+      themePicker.append(group);
+    }
+  }).catch(() => undefined);
   const csv = h('a', { class: 'btn', href: `/api/series${apiQuery()}&format=csv`, download: 'ngram-series.csv', 'data-testid': 'csv' }, 'Download CSV');
   main.append(
     h(
@@ -146,7 +173,18 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
       h('label', { class: 'check', title: 'Also count marketing email and system notifications that landed in the inbox' }, all, 'Include non-merchant email'),
       multiSelect('Outcome', meta.segments.map((s) => ({ value: s, label: SEGMENT_NAMES[s] ?? s })), state.segments, (v) => update({ segments: v })),
       multiSelect('Language', meta.languages.map((l) => ({ value: l.code, label: `${l.code} (${num(l.n)})` })), state.langs, (v) => update({ langs: v })),
-      state.q ? csv : null,
+      state.q && !state.meaning ? csv : null,
+    ),
+    h(
+      'div',
+      { class: 'bar' },
+      h('label', { class: 'check', title: 'Find requests that mean the same as the query, whatever the wording or language. Runs on this server.' }, meaning, 'Search by meaning'),
+      themePicker,
+      ...[...state.themes.map((id) => ['themes', id] as const), ...state.topics.map((id) => ['topics', id] as const)].map(([kind, id]) => {
+        const chip = h('button', { class: 'chip on', 'data-group': `${kind}:${id}`, title: 'Remove this line' }, `${kind === 'themes' ? 'Theme' : 'Topic'} ${id} ×`);
+        chip.addEventListener('click', () => update({ [kind]: state[kind].filter((x) => x !== id) } as Partial<State>));
+        return chip;
+      }),
     ),
   );
 
@@ -160,7 +198,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   const [eventsRes, groupsRes] = await Promise.all([api.events(), api.groups()]);
   renderTools(tools, eventsRes.events, eventsRes.kinds, groupsRes.groups, meta.apps.map((a) => ({ value: a.key, label: a.name })), () => shell.go(location.pathname + location.search, true));
 
-  if (!state.q) {
+  if (!state.q && !hasGroups) {
     chartEl.style.height = 'auto';
     chartEl.append(h('div', { class: 'empty' }, 'Type a word or phrase above and press Enter. Try: refund, cancel'));
     side.append(h('div', { class: 'card' }, h('h2', {}, 'Saved term groups'), groupsRes.groups.length ? h('div', {}, ...groupsRes.groups.map((g) => h('div', { class: 'list-row' }, h('span', { class: 'grow' }, `#${g.name}`), h('span', { class: 'muted small' }, `${g.terms.length} terms`)))) : h('div', { class: 'muted' }, 'None yet. Add one below.')));
@@ -168,8 +206,38 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   }
 
   let data: SeriesResponse;
+  /** Lines that come from themes, topics or meaning search: weekly counts without outcome stats. */
+  const plain = new Map<string, string>();
+  let related: GroupSeries['related'] = [];
+  let meaningNote = '';
   try {
-    data = await api.series(apiQuery());
+    data = state.q && !state.meaning ? await api.series(apiQuery()) : { buckets: [], bucket: 'week', metric: state.metric as 'share' | 'count', countBy: 'conversations', series: [], minDenominator: meta.minDenominator };
+    const extras: GroupSeries[] = [];
+    if (state.meaning && state.q) {
+      const m = await api.meaningSeries(qs({ q: state.q, from: state.from, to: state.to, apps: state.apps.join(',') }));
+      related = m.related ?? [];
+      meaningNote = m.note ?? '';
+      extras.push(m);
+    }
+    if (hasGroups) extras.push(await api.groupSeries(qs({ themes: state.themes.join(','), topics: state.topics.join(','), from: state.from, to: state.to })));
+    if (extras.length && data.bucket !== 'week') {
+      layout.before(h('div', { class: 'error' }, 'Theme, topic and meaning lines are weekly. Switch the chart to Week to see them.'));
+    } else {
+      for (const extra of extras) {
+        if (data.buckets.length === 0) data.buckets = extra.weeks;
+        for (const g of extra.series) {
+          const at = new Map(extra.weeks.map((w, i) => [w, g.points[i]!]));
+          const points = data.buckets.map((b) => {
+            const p = at.get(b) ?? { n: 0, N: 0, shops: 0 };
+            const value = data.metric === 'share' ? (p.N > 0 ? p.n / p.N : null) : p.n;
+            return { n: p.n, N: p.N, value, raw: value };
+          });
+          const zero = { rate: null, escalated: 0, finConversations: 0, baselineRate: null };
+          plain.set(g.key, g.kind);
+          data.series.push({ key: g.key, label: g.app ? `${g.label} [${appName(g.app)}]` : g.label, kind: 'terms', app: g.app || null, terms: [], points, total: { n: points.reduce((x, p) => x + p.n, 0), N: points.reduce((x, p) => x + p.N, 0) }, stats: { conversations: 0, finEscalation: zero, csat: { average: null, rated: 0, baselineAverage: null, baselineRated: 0 } } });
+        }
+      }
+    }
   } catch (err) {
     layout.before(h('div', { class: 'error', 'data-testid': 'error' }, err instanceof Error ? err.message : 'Query failed'));
     chartEl.style.height = '60px';
@@ -242,6 +310,10 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   // ---- outcome stats ----
   const stats = h('div', { class: 'card', 'data-testid': 'stats' }, h('h2', {}, 'Outcomes for the period'));
   data.series.forEach((s, i) => {
+    if (plain.has(s.key)) {
+      stats.append(h('div', { class: 'stat' }, h('div', { class: 'name' }, h('span', { class: 'dot', style: `background:${COLORS[i % COLORS.length]}` }), s.label), h('dl', {}, h('dt', {}, 'Requests in the period'), h('dd', { class: 'num' }, `${num(s.total.n)} of ${num(s.total.N)} (${pct(s.total.N ? s.total.n / s.total.N : null, 1)})`))));
+      return;
+    }
     const fin = s.stats.finEscalation;
     const cs = s.stats.csat;
     stats.append(
@@ -261,6 +333,16 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   });
   stats.append(h('div', { class: 'muted small', style: 'margin-top:8px' }, `"vs" is the baseline for ${state.apps.length ? state.apps.map(appName).join(', ') : 'all apps'} in the same period. Faded points have fewer than ${data.minDenominator} ${unit} in the bucket. Click a point to see its conversations.`));
   side.append(stats);
+  if (meaningNote) stats.append(h('div', { class: 'muted small', style: 'margin-top:6px' }, meaningNote));
+  if (related && related.length > 0) {
+    const box = h('div', { class: 'card', 'data-testid': 'related' }, h('h2', {}, 'Closest themes and topics'));
+    for (const r of related) {
+      const addLine = h('button', { class: 'btn link' }, 'Add line');
+      addLine.addEventListener('click', () => update(r.kind === 'theme' ? { themes: [...new Set([...state.themes, String(r.id)])] } : { topics: [...new Set([...state.topics, String(r.id)])] }));
+      box.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, r.title, h('span', { class: 'muted small' }, ` ${r.kind}, ${appName(r.app)}`)), addLine));
+    }
+    side.append(box);
+  }
 
   // ---- matches panel for the selected point ----
   if (state.sel) {
@@ -275,13 +357,22 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
       const close = h('button', { class: 'btn' }, 'Close');
       close.addEventListener('click', () => update({ sel: '' }));
       const point = s.points[data.buckets.indexOf(bucketKey)];
+      const plainKind = plain.get(s.key);
+      const plainList = h('div', { class: 'matches', 'data-testid': 'matches' });
+      if (plainKind) {
+        const load = plainKind === 'meaning' ? api.meaningConversations(qs({ q: state.q, from: state.from, to: state.to, apps: state.apps.join(','), week: bucketKey })) : api.groupConversations(qs({ key: s.key, week: bucketKey }));
+        void load.then((res) => {
+          plainList.append(h('div', { class: 'muted small', 'data-testid': 'matches-total' }, `${num(res.total)} conversations from ${num(res.shops)} shops`));
+          for (const row of res.rows) plainList.append(h('div', { class: 'match' }, h('div', { class: 'snippet' }, row.snippet), h('div', { class: 'meta' }, h('span', {}, row.date), h('span', {}, SEGMENT_NAMES[row.segment] ?? row.segment), row.lang !== 'en' ? h('span', {}, LANGUAGE_NAMES[row.lang] ?? row.lang) : null, h('a', { href: row.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom'))));
+        }).catch((err: unknown) => plainList.append(h('div', { class: 'error' }, err instanceof Error ? err.message : 'Could not load conversations')));
+      }
       side.prepend(
         h(
           'div',
           { class: 'card', 'data-testid': 'panel' },
           h('div', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:baseline' }, h('h2', {}, s.label), close),
           h('div', { class: 'muted small', style: 'margin-bottom:6px' }, `${data.bucket === 'week' ? `Week of ${shortDate(bucketKey)}` : shortDate(bucketKey)}${point ? `: ${num(point.n)} of ${num(point.N)} ${unit}` : ''}`),
-          matchList(
+          plainKind ? plainList : matchList(
             { q: state.q, series: Math.max(0, querySeries), bucket: state.bucket, bucketKey, from: state.from, to: state.to, apps: state.apps.join(','), app: state.split ? s.app : null, segments: state.segments.join(','), langs: state.langs.join(','), stem: state.stem, all: state.all },
             appName,
           ),

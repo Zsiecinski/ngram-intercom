@@ -1,58 +1,45 @@
-import { api, type Feed, type FeedRow, qs } from './api';
+import { api, type Insight, type InsightFeed, qs } from './api';
 import type { Shell } from './main';
-import { matchList } from './matches';
-import { addDays, clear, h, LABEL_NAMES, LANGUAGE_NAMES, num, pct, pp, shortDate, sparkline } from './ui';
+import { renderPhrases } from './phrases';
+import { addDays, ago, clear, h, LANGUAGE_NAMES, num, SEGMENT_NAMES, shortDate, sparkline } from './ui';
 
-const SECTIONS: Array<{ key: 'watchlist' | 'rising' | 'new' | 'falling'; title: string; blurb: string; empty: string }> = [
-  { key: 'watchlist', title: 'Watchlist', blurb: 'Pinned phrases, always shown', empty: 'Nothing pinned yet. Pin a phrase to keep an eye on it every week.' },
-  { key: 'rising', title: 'Rising', blurb: 'Unusually high against their own last 12 weeks', empty: 'Nothing rose beyond its normal range this week.' },
-  { key: 'new', title: 'New', blurb: 'Not seen in the 12 weeks before', empty: 'No new phrases this week.' },
-  { key: 'falling', title: 'Falling', blurb: 'Well below their usual level', empty: 'Nothing dropped off this week.' },
-];
+const CONFIDENCE: Record<string, string> = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' };
 
+/** Home: this week in support, then what changed and what to do about it. */
 export async function renderHome(shell: Shell, params: URLSearchParams): Promise<void> {
   const { meta, main } = shell;
-  const state = { week: params.get('week') ?? '', app: params.get('app') ?? 'all', label: params.get('label') ?? '', lang: params.get('lang') ?? 'en' };
+  const state = { week: params.get('week') ?? '', app: params.get('app') ?? 'all' };
   const appName = (key: string) => meta.apps.find((a) => a.key === key)?.name ?? key;
   const update = (patch: Partial<typeof state>) => {
     Object.assign(state, patch);
-    shell.go(`/${qs({ week: state.week === meta.lastCompleteWeek ? '' : state.week, app: state.app === 'all' ? '' : state.app, label: state.label, lang: state.lang === 'en' ? '' : state.lang })}`);
+    shell.go(`/${qs({ week: state.week === meta.lastCompleteWeek ? '' : state.week, app: state.app === 'all' ? '' : state.app })}`);
   };
 
-  const body = h('div', {}, h('div', { class: 'muted' }, 'Loading the feed...'));
+  const body = h('div', { class: 'home' }, h('div', { class: 'muted' }, 'Loading this week...'));
   main.append(body);
-  let feed: Feed;
+  let feed: InsightFeed;
   try {
-    feed = await api.movers({ week: state.week, app: state.app, label: state.label, lang: state.lang });
+    feed = await api.insights({ week: state.week, app: state.app });
   } catch (err) {
     clear(body);
     body.append(h('div', { class: 'error' }, err instanceof Error ? err.message : 'Could not load the feed'));
     return;
   }
   clear(body);
-  const scopeApp = feed.app === 'all' ? undefined : feed.app;
+  const isAll = feed.app === 'all';
 
-  // ---- heading and week picker ----
+  // ---- week picker ----
   const weekSelect = h('select', { 'aria-label': 'Week', 'data-testid': 'week-picker' });
   for (let i = 0; i < 26; i++) {
     const w = addDays(feed.lastCompleteWeek, -7 * i);
     weekSelect.append(h('option', { value: w, selected: w === feed.week }, `${shortDate(w)} to ${shortDate(addDays(w, 6))}${i === 0 ? ' (last complete week)' : ''}`));
   }
   weekSelect.addEventListener('change', () => update({ week: weekSelect.value }));
-  const langSelect = h('select', { 'aria-label': 'Language', 'data-testid': 'lang-picker' });
-  for (const code of [...new Set([...feed.langs, feed.lang])]) langSelect.append(h('option', { value: code, selected: code === feed.lang }, LANGUAGE_NAMES[code] ?? code));
-  langSelect.addEventListener('change', () => update({ lang: langSelect.value }));
-  const prev = h('button', { class: 'btn', title: 'Previous week' }, '←');
-  const next = h('button', { class: 'btn', title: 'Next week', disabled: feed.week >= feed.lastCompleteWeek }, '→');
+  const prev = h('button', { class: 'btn', title: 'Previous week', 'aria-label': 'Previous week' }, '←');
+  const next = h('button', { class: 'btn', title: 'Next week', 'aria-label': 'Next week', disabled: feed.week >= feed.lastCompleteWeek }, '→');
   prev.addEventListener('click', () => update({ week: addDays(feed.week, -7) }));
   next.addEventListener('click', () => update({ week: addDays(feed.week, 7) }));
-  body.append(
-    h('div', { class: 'pagehead' }, h('h1', {}, "What's moving"), h('span', { class: 'sub' }, `${num(feed.conversations)} merchant requests in ${feed.app === 'all' ? 'all apps' : appName(feed.app)}${feed.conversationsAllLanguages !== feed.conversations ? ` (${num(feed.conversationsAllLanguages)} across all languages)` : ''}`)),
-    h('div', { class: 'bar' }, prev, weekSelect, next, langSelect, h('span', { class: 'muted small' }, feed.lang === 'en' ? 'English conversations only. Other languages have their own feed.' : `${LANGUAGE_NAMES[feed.lang] ?? feed.lang} conversations only.`)),
-  );
-  if (!feed.enoughHistory) {
-    body.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, `Not enough ${LANGUAGE_NAMES[feed.lang] ?? feed.lang} history here to tell a change from chance: ${num(feed.history)} conversations in the 12 weeks before. Nothing is ranked.`));
-  }
+  body.append(h('div', { class: 'bar weekbar' }, prev, weekSelect, next));
 
   // ---- app tabs ----
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
@@ -63,132 +50,175 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   }
   body.append(tabs);
 
-  // ---- label filter ----
-  if (feed.labels.length > 0 || state.label) {
-    const chips = h('div', { class: 'bar' }, h('span', { class: 'muted small' }, 'Topic'));
-    for (const label of ['', ...new Set([...feed.labels, state.label].filter(Boolean))]) {
-      const chip = h('button', { class: `chip${state.label === label ? ' on' : ''}` }, label === '' ? 'All' : (LABEL_NAMES[label] ?? label));
-      chip.addEventListener('click', () => update({ label }));
-      chips.append(chip);
+  // ---- brief ----
+  const brief = h('section', { class: 'brief', 'data-testid': 'brief' }, h('h1', {}, 'This week in support'), h('div', { class: 'muted small' }, `${shortDate(feed.week)} to ${shortDate(feed.weekEnd)}, ${isAll ? 'all apps' : appName(feed.app)}`));
+  if (!feed.brief) {
+    brief.append(h('p', { class: 'muted' }, 'This week has not been scored yet. The nightly job scores the last complete week.'));
+  } else {
+    brief.append(h('ul', {}, ...feed.brief.bullets.map((b) => h('li', {}, b))));
+    if (feed.brief.perApp.length > 0) {
+      const list = h('div', { class: 'perapp' });
+      for (const a of feed.brief.perApp) {
+        const change = a.change === null ? '' : `${a.change > 0 ? '+' : ''}${Math.round(a.change * 100)}%`;
+        const link = h('button', { class: 'btn link', 'data-app': a.app }, a.name);
+        link.addEventListener('click', () => update({ app: a.app }));
+        list.append(h('div', { class: 'perapp-row' }, link, h('span', { class: 'num' }, `${num(a.conversations)} requests`), h('span', { class: `num ${a.change !== null && a.change > 0.05 ? 'up' : a.change !== null && a.change < -0.05 ? 'down' : 'muted'}` }, change), h('span', { class: 'muted perapp-top' }, a.top ?? 'Nothing unusual')));
+      }
+      brief.append(list);
     }
-    body.append(chips);
   }
+  body.append(brief);
 
   // ---- conversations drawer ----
   let drawer: HTMLElement | null = null;
-  const openConversations = (row: FeedRow) => {
+  const openConversations = (insight: Insight) => {
     drawer?.remove();
     const close = h('button', { class: 'btn' }, 'Close');
-    drawer = h(
-      'aside',
-      { class: 'drawer', 'data-testid': 'drawer' },
-      h('header', {}, h('h2', {}, `"${row.gram}"`), close),
-      h('div', { class: 'muted small' }, `${shortDate(feed.week)} to ${shortDate(feed.weekEnd)}, ${feed.app === 'all' ? 'all apps' : appName(feed.app)}`),
-      matchList({ q: row.query, series: 0, bucket: 'week', bucketKey: feed.week, from: feed.week, to: feed.weekEnd, apps: scopeApp, langs: feed.lang }, appName),
-    );
+    const list = h('div', { class: 'matches' });
+    drawer = h('aside', { class: 'drawer', 'data-testid': 'drawer' }, h('header', {}, h('h2', {}, insight.title), close), h('div', { class: 'muted small' }, insight.scope === 'week' ? `Requests from ${shortDate(feed.week)} to ${shortDate(feed.weekEnd)}` : `Requests from the ${insight.numbers.windowWeeks} weeks ending ${shortDate(feed.weekEnd)}`), list);
     close.addEventListener('click', () => drawer?.remove());
     document.body.append(drawer);
-  };
-
-  const chartHref = (row: FeedRow) => `/chart${qs({ q: row.query, apps: scopeApp, to: feed.weekEnd, langs: feed.lang })}`;
-  const act = async (row: FeedRow, action: 'pin' | 'mute' | 'restore') => {
-    await api.phrase(row.gram, action, { app: scopeApp, week: feed.week });
-    shell.go(location.pathname + location.search, true);
-  };
-  const addToGroup = async (row: FeedRow) => {
-    const { groups } = await api.groups();
-    const hint = groups.length ? `Existing groups: ${groups.map((g) => g.name).join(', ')}` : 'No groups yet';
-    const name = prompt(`Add "${row.gram}" to which term group?\n${hint}\nType an existing name or a new one (letters, digits, dash).`);
-    if (!name) return;
-    const key = name.trim().toLowerCase().replace(/^#/, '');
-    const existing = groups.find((g) => g.name === key);
-    try {
-      await api.saveGroup(key, [...(existing?.terms ?? []), row.gram]);
-      note.textContent = `Added to #${key}. Chart it with: #${key}`;
-    } catch (err) {
-      note.textContent = err instanceof Error ? err.message : 'Could not save the group';
-    }
-  };
-  const note = h('div', { class: 'muted small', role: 'status', style: 'min-height:18px;margin-bottom:6px' });
-  body.append(note);
-
-  // ---- sections ----
-  for (const section of SECTIONS) {
-    const rows = feed.lists[section.key] ?? [];
-    const card = h('section', { class: 'section', 'data-section': section.key }, h('header', {}, h('h2', {}, section.title), h('span', { class: 'count' }, `${rows.length}`), h('span', { class: 'muted small' }, section.blurb)));
-    if (rows.length === 0) {
-      card.append(h('div', { class: 'empty' }, section.empty));
-    } else {
-      const table = h(
-        'table',
-        { class: 'feed' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Phrase'), h('th', {}, '12 weeks'), h('th', { class: 'r' }, 'This week'), h('th', { class: 'r' }, 'vs baseline'), h('th', { class: 'r' }, 'Shops'), h('th', { class: 'r opt' }, 'Fin escalated'), h('th', { class: 'r opt' }, 'CSAT'), h('th', {}, ''))),
-      );
-      const tbody = h('tbody');
-      for (const row of rows) {
-        const phrase = h('a', { class: 'phrase', href: chartHref(row), title: 'Open in chart view' }, row.gram);
-        phrase.addEventListener('click', (e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-          e.preventDefault();
-          shell.go(chartHref(row));
-        });
-        const change = row.change ?? null;
-        const dir = change === null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : '';
-        const fin = row.finEscalation;
-        const button = (text: string, title: string, fn: () => void, testid?: string) => {
-          const b = h('button', { title, 'data-testid': testid }, text);
-          b.addEventListener('click', fn);
-          return b;
-        };
-        tbody.append(
-          h(
-            'tr',
-            { 'data-gram': row.gram },
-            h('td', {}, phrase, row.label ? h('span', { class: `tag ${row.label}` }, LABEL_NAMES[row.label] ?? row.label) : null),
-            h('td', {}, sparkline(row.spark ?? [], dir === 'down' ? '#2d6a8a' : '#123b3a')),
-            h('td', { class: 'r num' }, `${num(row.n)} of ${num(row.N)} `, h('span', { class: 'muted' }, `(${pct(row.share)})`)),
-            h('td', { class: `r num ${dir}`, title: `Baseline share ${pct(row.baseShare)} over the 12 weeks before` }, pp(change)),
-            h('td', { class: 'r num' }, num(row.shops)),
-            h('td', { class: 'r num opt', title: fin ? `${fin.escalated} of ${fin.finConversations} Fin conversations. App baseline ${pct(fin.baselineRate, 0)}` : '' }, fin && fin.finConversations > 0 ? pct(fin.rate, 0) : '–'),
-            h('td', { class: 'r num opt', title: row.csat ? `${row.csat.rated} ratings. App baseline ${num(row.csat.baselineAverage, 1)}` : '' }, row.csat && row.csat.rated > 0 ? num(row.csat.average, 1) : '–'),
-            h(
-              'td',
-              { class: 'actions' },
-              button('Chart', 'Open in chart view', () => shell.go(chartHref(row)), 'row-chart'),
-              button('Conversations', 'View the conversations behind this number', () => openConversations(row), 'row-conversations'),
-              row.status === 'pinned' ? button('Unpin', 'Remove from the watchlist', () => void act(row, 'restore'), 'row-unpin') : button('Pin', 'Always show in the watchlist', () => void act(row, 'pin'), 'row-pin'),
-              button('Mute', 'Never show this phrase in the feed', () => void act(row, 'mute'), 'row-mute'),
-              button('+ Group', 'Add to a term group', () => void addToGroup(row), 'row-group'),
-            ),
-          ),
-        );
+    let page = 1;
+    const load = async () => {
+      clear(list);
+      list.append(h('div', { class: 'muted' }, 'Loading conversations...'));
+      const data = await api.insightConversations({ week: feed.week, key: insight.key, scope: insight.scope, page });
+      clear(list);
+      list.append(h('div', { class: 'muted small', 'data-testid': 'matches-total' }, `${num(data.total)} conversations from ${num(data.shops)} shops`));
+      for (const row of data.rows) {
+        list.append(h('div', { class: 'match' }, h('div', { class: 'snippet' }, row.snippet), h('div', { class: 'meta' }, h('span', {}, row.date), h('span', {}, SEGMENT_NAMES[row.segment] ?? row.segment), row.rating ? h('span', {}, `CSAT ${row.rating}`) : null, row.lang !== 'en' ? h('span', {}, LANGUAGE_NAMES[row.lang] ?? row.lang) : null, row.topic ? h('span', {}, row.topic) : null), h('a', { href: row.intercomUrl, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'intercom-link' }, 'Open in Intercom')));
       }
-      table.append(tbody);
-      card.append(table);
-    }
-    body.append(card);
-  }
+      const pages = Math.max(1, Math.ceil(data.total / data.perPage));
+      if (pages > 1) {
+        const back = h('button', { class: 'btn', disabled: page <= 1 }, 'Previous');
+        const more = h('button', { class: 'btn', disabled: page >= pages }, 'Next');
+        back.addEventListener('click', () => { page -= 1; void load(); });
+        more.addEventListener('click', () => { page += 1; void load(); });
+        list.append(h('div', { class: 'pager' }, back, h('span', { class: 'muted small' }, `Page ${page} of ${pages}`), more));
+      }
+    };
+    void load();
+  };
 
-  // ---- hidden as noise ----
-  const hiddenBox = h('div', { class: 'hidden-list', hidden: true });
-  const hiddenLink = h('button', { class: 'btn link', 'data-testid': 'hidden-link' }, `Hidden as noise (${feed.hiddenCount})`);
-  hiddenLink.addEventListener('click', async () => {
-    hiddenBox.hidden = !hiddenBox.hidden;
-    if (hiddenBox.hidden || hiddenBox.childElementCount > 0) return;
-    const { hidden } = await api.hidden({ app: scopeApp, week: feed.week, lang: feed.lang });
-    if (hidden.length === 0) {
-      hiddenBox.append(h('div', { class: 'empty' }, 'Nothing was hidden.'));
-      return;
+  // ---- one insight card ----
+  const card = (i: Insight, compact = false): HTMLElement => {
+    const chartHref = i.theme !== null ? `/chart${qs({ themes: String(i.theme), to: feed.weekEnd, metric: 'count' })}` : `/chart${qs({ apps: i.app, langs: i.lang ?? '', to: feed.weekEnd })}`;
+    const el = h('article', { class: `insight ${i.kind}`, 'data-key': i.key, 'data-testid': 'insight' });
+    el.append(
+      h('div', { class: 'insight-top' },
+        h('span', { class: `kind ${i.kind}` }, i.tag),
+        ...i.signals.filter((s) => s.kind !== i.kind).map((s) => h('span', { class: 'kind also' }, s.tag)),
+        i.continuing ? h('span', { class: 'muted small' }, `week ${i.weeksRunning} in a row`) : null,
+      ),
+      h('h3', {}, i.title),
+      h('p', { class: 'what' }, i.what),
+    );
+    if (compact) {
+      const open = h('button', { class: 'btn link' }, 'Show details');
+      open.addEventListener('click', () => el.replaceWith(card(i)));
+      el.append(h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.action.text), open);
+      return el;
     }
-    const table = h('table', {}, h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Phrase'), h('th', { style: 'text-align:left' }, 'Why it was hidden'), h('th', { style: 'text-align:right' }, 'This week'), h('th', {}, ''))));
-    const tbody = h('tbody');
-    for (const row of hidden) {
-      const restore = h('button', { class: 'btn', 'data-testid': 'restore' }, 'Restore');
-      restore.addEventListener('click', () => void act(row, 'restore'));
-      tbody.append(h('tr', { 'data-gram': row.gram }, h('td', {}, row.gram), h('td', { class: 'muted' }, row.reason ?? ''), h('td', { class: 'num', style: 'text-align:right' }, row.n === null || row.n === undefined ? '' : `${num(row.n)} conv, ${num(row.shops)} shops`), h('td', { style: 'text-align:right' }, restore)));
+    el.append(h('div', { class: 'trend' }, sparkline(i.series.map((p) => p.n), i.kind === 'falling' ? '#2d6a8a' : '#123b3a'), h('span', { class: 'muted small' }, `${i.series.length} weeks: ${i.series.map((p) => p.n).join(', ')}`)));
+    const rows = h('dl', { class: 'facts' });
+    const fact = (name: string, value: Array<Node | string | null>) => rows.append(h('dt', {}, name), h('dd', {}, ...value));
+    fact('Handling', [i.handling]);
+    fact('Why', [h('ul', {}, ...i.why.map((w) => h('li', {}, w)))]);
+    if (i.gap.text) {
+      const best = i.gap.articles[0];
+      fact('Help articles', [i.gap.text, best?.url ? ' ' : null, best?.url ? h('a', { href: best.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the article') : null]);
     }
-    table.append(tbody);
-    hiddenBox.append(table);
+    fact('Confidence', [h('span', { class: `conf ${i.confidence.level}` }, CONFIDENCE[i.confidence.level] ?? i.confidence.level), ` ${i.confidence.reasons.join(', ')}.`]);
+    el.append(rows, h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.action.text));
+
+    // examples
+    if (i.examples.length > 0) {
+      const box = h('details', { class: 'examples' }, h('summary', {}, i.examples.length === 1 ? '1 example request' : `${i.examples.length} example requests`));
+      for (const e of i.examples) box.append(h('div', { class: 'match' }, h('div', { class: 'snippet' }, e.snippet), h('div', { class: 'meta' }, h('span', {}, e.date), h('span', {}, SEGMENT_NAMES[e.segment] ?? e.segment), e.lang !== 'en' ? h('span', {}, LANGUAGE_NAMES[e.lang] ?? e.lang) : null, h('a', { href: e.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom'))));
+      el.append(box);
+    }
+
+    // actions
+    const note = h('span', { class: 'muted small', role: 'status' });
+    const reasons = h('select', { 'aria-label': 'Why not useful', hidden: true }, h('option', { value: '' }, 'Why not? (optional)'), ...feed.feedbackReasons.map((r) => h('option', { value: r }, r)));
+    const useful = h('button', { class: `btn${i.feedback?.useful === true ? ' primary' : ''}`, 'data-testid': 'useful' }, 'Useful');
+    const notUseful = h('button', { class: `btn${i.feedback?.useful === false ? ' primary' : ''}`, 'data-testid': 'not-useful' }, 'Not useful');
+    const send = async (value: boolean, reason?: string) => {
+      const same = i.feedback?.useful === value && reason === undefined;
+      const res = await api.feedback({ week: feed.week, key: i.key, useful: same ? null : value, reason: reason || null });
+      i.feedback = res.feedback;
+      useful.className = `btn${i.feedback?.useful === true ? ' primary' : ''}`;
+      notUseful.className = `btn${i.feedback?.useful === false ? ' primary' : ''}`;
+      reasons.hidden = i.feedback?.useful !== false;
+      note.textContent = i.feedback ? 'Saved.' : 'Cleared.';
+    };
+    useful.addEventListener('click', () => void send(true));
+    notUseful.addEventListener('click', () => void send(false));
+    reasons.addEventListener('change', () => void send(false, reasons.value));
+    if (i.feedback?.useful === false) {
+      reasons.hidden = false;
+      reasons.value = i.feedback.reason ?? '';
+    }
+    const chart = h('a', { class: 'btn', href: chartHref, 'data-testid': 'insight-chart' }, 'Chart');
+    chart.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      shell.go(chartHref);
+    });
+    const convs = h('button', { class: 'btn', 'data-testid': 'insight-conversations' }, i.conversations === 1 ? '1 conversation' : `${num(i.conversations)} conversations`);
+    convs.addEventListener('click', () => openConversations(i));
+    el.append(h('div', { class: 'insight-actions' }, chart, convs, useful, notUseful, reasons, note));
+    return el;
+  };
+
+  // ---- insight lists ----
+  const section = (title: string, blurb: string, items: Insight[], testid: string, compact = false) => {
+    const box = h('section', { class: 'insights', 'data-testid': testid }, h('header', {}, h('h2', {}, title), h('span', { class: 'muted small' }, blurb)));
+    if (items.length === 0) {
+      box.append(h('div', { class: 'empty' }, 'Nothing here this week.'));
+      return box;
+    }
+    const top = items.slice(0, feed.topCount);
+    const rest = items.slice(feed.topCount);
+    const addCards = (list: Insight[], into: HTMLElement) => {
+      if (!isAll) {
+        for (const i of list) into.append(card(i, compact));
+        return;
+      }
+      // On the All tab, cards are grouped by app, apps ordered by their strongest insight.
+      const order = [...new Set(list.map((i) => i.app))];
+      for (const key of order) {
+        into.append(h('h4', { class: 'appgroup' }, appName(key)));
+        for (const i of list.filter((x) => x.app === key)) into.append(card(i, compact));
+      }
+    };
+    addCards(top, box);
+    if (rest.length > 0) {
+      const more = h('button', { class: 'btn', 'data-testid': 'show-more' }, `Show ${rest.length} more`);
+      more.addEventListener('click', () => {
+        more.remove();
+        addCards(rest, box);
+      });
+      box.append(more);
+    }
+    return box;
+  };
+  body.append(section('What changed', `Ranked by impact. Needs at least ${feed.floor} shops to show here.`, feed.insights, 'insights'));
+  if (feed.continuing.length > 0) body.append(section('Continuing', 'Also flagged last week and still going.', feed.continuing, 'continuing', true));
+
+  // ---- collapsed: hidden as noise, raw phrase table ----
+  const hidden = h('details', { class: 'tool', 'data-testid': 'hidden-insights' }, h('summary', {}, `Hidden as noise (${feed.hidden.length})`));
+  const hiddenBody = h('div', { class: 'body' }, h('div', { class: 'muted small' }, 'Changes that were detected but not shown, and why.'));
+  for (const x of feed.hidden) hiddenBody.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, `${x.tag}: ${x.title}`, isAll ? h('span', { class: 'muted small' }, ` ${appName(x.app)}`) : null), h('span', { class: 'muted small' }, `${x.reason}, ${num(x.shops)} shops`)));
+  if (feed.hidden.length === 0) hiddenBody.append(h('div', { class: 'empty' }, 'Nothing was hidden.'));
+  hidden.append(hiddenBody);
+
+  const phrases = h('details', { class: 'tool', 'data-testid': 'phrase-table' }, h('summary', {}, 'Raw phrase table'));
+  const phraseBody = h('div', { class: 'body' });
+  phrases.append(phraseBody);
+  phrases.addEventListener('toggle', () => {
+    if (phrases.open && phraseBody.childElementCount === 0) void renderPhrases(shell, phraseBody, { week: feed.week, app: feed.app });
   });
-  body.append(h('section', { class: 'section' }, h('header', {}, hiddenLink, h('span', { class: 'muted small' }, 'Phrases filtered out automatically or muted by you. One click brings any of them back.')), hiddenBox));
+  body.append(hidden, phrases);
+  if (feed.computedAt) body.append(h('div', { class: 'muted small', style: 'margin-top:10px' }, `Scored ${ago(feed.computedAt)}. Topics are grouped on this server; in the current mode only phrase strings and counts are sent out for naming.`));
 }

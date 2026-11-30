@@ -59,3 +59,30 @@ export function seedDemo(): Db {
   rebuildNgramWeekly(db, lists);
   return db;
 }
+
+/** The planted phrases as named topics, one theme each, so the insight feed has something to show. */
+export const DEMO_TOPICS: Array<{ phrase: string; title: string; label: string }> = [
+  { phrase: 'checkout error', title: 'Checkout errors at payment', label: 'issue' },
+  { phrase: 'shipping delay', title: 'Shipping delay questions', label: 'how_to' },
+  { phrase: 'inventory sync failed', title: 'Inventory sync failing', label: 'issue' },
+  { phrase: 'import csv', title: 'Importing a CSV file', label: 'how_to' },
+  { phrase: 'apple pay button', title: 'Apple Pay button missing', label: 'issue' },
+  { phrase: 'the size chart', title: 'Size chart questions', label: 'how_to' },
+];
+
+export function seedDemoTopics(db: Db): void {
+  const apps = (db.prepare('SELECT DISTINCT app_key FROM conversations').all() as Array<{ app_key: string }>).map((r) => r.app_key);
+  const vec = Buffer.from(new Float32Array(4).buffer);
+  db.transaction(() => {
+    for (const app of apps) {
+      for (const t of DEMO_TOPICS) {
+        const ids = (db.prepare("SELECT DISTINCT c.id FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.app_key = ? AND m.text LIKE ?").all(app, `%${t.phrase}%`) as Array<{ id: string }>).map((r) => r.id);
+        if (ids.length < 3) continue;
+        const theme = Number(db.prepare("INSERT INTO themes (app_key, centroid, title, label, title_source, created_at, updated_at) VALUES (?, ?, ?, ?, 'claude:test', 0, 0)").run(app, vec, t.title, t.label).lastInsertRowid);
+        const topic = Number(db.prepare("INSERT INTO topics (app_key, centroid, radius, size, cohesion, title, label, title_source, noise, theme_id, created_at, updated_at) VALUES (?, ?, 0.3, ?, 0.6, ?, ?, 'claude:test', 'request', ?, 0, 0)").run(app, vec, ids.length, t.title, t.label, theme).lastInsertRowid);
+        for (const id of ids) db.prepare('UPDATE conversations SET topic_id = ?, topic_sim = 0.6 WHERE id = ?').run(topic, id);
+      }
+    }
+    db.prepare('UPDATE topics SET first_week = (SELECT MIN(week) FROM conversations c WHERE c.topic_id = topics.id), last_week = (SELECT MAX(week) FROM conversations c WHERE c.topic_id = topics.id)').run();
+  })();
+}

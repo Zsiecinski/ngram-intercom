@@ -15,5 +15,10 @@
     "flash-announcement-bar": "flash",
     "flash-ai-chatbot": "flash",
     "flash-free-gift-upsell": "free_gift"
+  },
+  "gap": {
+    "near": 0.3,
+    "covered": 0.5,
+    "partial": 0.25
   }
 }
