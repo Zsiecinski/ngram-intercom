@@ -255,7 +255,7 @@ export function buildApp(deps: AppDeps, modules: RouteModule[] = []): FastifyIns
   });
 
   // ---- events ----
-  const EVENT_KINDS = ['release', 'incident', 'pricing', 'marketing', 'other'];
+  const EVENT_KINDS = ['release', 'incident', 'pricing', 'marketing', 'calendar', 'other'];
   function eventBody(body: unknown): { date: string; label: string; kind: string; app_key: string | null; url: string | null } {
     const b = (body ?? {}) as Record<string, unknown>;
     const date = String(b.date ?? '');
@@ -269,7 +269,7 @@ export function buildApp(deps: AppDeps, modules: RouteModule[] = []): FastifyIns
     if (url && !/^https?:\/\/\S{3,500}$/.test(url)) throw new HttpError(400, 'url must start with http:// or https://');
     return { date, label, kind, app_key: appKey, url };
   }
-  const eventRow = 'id, date, label, kind, app_key AS app, url';
+  const eventRow = 'id, date, end_date AS endDate, label, kind, app_key AS app, url';
   app.get('/api/events', async () => ({ events: db.prepare(`SELECT ${eventRow} FROM events ORDER BY date, id`).all(), kinds: EVENT_KINDS }));
   app.post('/api/events', async (req, reply) => {
     const e = eventBody(req.body);

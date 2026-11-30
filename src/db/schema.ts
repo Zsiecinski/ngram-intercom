@@ -338,6 +338,77 @@ const MIGRATIONS: string[] = [
   ALTER TABLE conversations ADD COLUMN topic_sim REAL;
   CREATE INDEX conversations_topic ON conversations (topic_id, week);
   `,
+  // 7: themes (groups of topics), topic noise, help articles, insights, briefs, feedback, event ranges
+  `
+  CREATE TABLE themes (
+    id INTEGER PRIMARY KEY,
+    app_key TEXT NOT NULL,
+    centroid BLOB NOT NULL,
+    title TEXT,
+    label TEXT,
+    title_source TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  ALTER TABLE topics ADD COLUMN theme_id INTEGER;
+  ALTER TABLE topics ADD COLUMN noise TEXT;
+  ALTER TABLE topics ADD COLUMN noise_source TEXT;
+  ALTER TABLE events ADD COLUMN end_date TEXT;
+  ALTER TABLE events ADD COLUMN source TEXT;
+
+  CREATE TABLE articles (
+    id TEXT PRIMARY KEY,
+    app_key TEXT,
+    help_center TEXT,
+    locale TEXT,
+    title TEXT NOT NULL,
+    url TEXT,
+    state TEXT,
+    text_hash TEXT,
+    vec BLOB,
+    model TEXT,
+    updated_at INTEGER,
+    fetched_at INTEGER NOT NULL
+  );
+  CREATE INDEX articles_app ON articles (app_key);
+
+  CREATE TABLE insights (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    impact REAL NOT NULL,
+    shops INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'shown',
+    reason TEXT,
+    title TEXT NOT NULL,
+    confidence TEXT,
+    action TEXT,
+    continuing INTEGER NOT NULL DEFAULT 0,
+    data_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (week, key)
+  );
+  CREATE INDEX insights_week ON insights (week, app_key, status, impact);
+
+  CREATE TABLE briefs (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (week, app_key)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE insight_feedback (
+    week TEXT NOT NULL,
+    key TEXT NOT NULL,
+    useful INTEGER NOT NULL,
+    reason TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (week, key)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {

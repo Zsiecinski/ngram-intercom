@@ -7,7 +7,7 @@ export interface Embedder {
   readonly model: string;
   readonly dims: number;
   /** Returns one L2-normalised vector per text. */
-  embed(texts: string[]): Promise<Float32Array[]>;
+  embed(texts: string[], prefix?: 'query' | 'passage'): Promise<Float32Array[]>;
 }
 
 export const DEFAULT_MODEL = 'Xenova/multilingual-e5-small';
@@ -42,10 +42,11 @@ export async function createLocalEmbedder(dataDir: string, model = DEFAULT_MODEL
   return {
     model,
     dims: DEFAULT_DIMS,
-    async embed(texts: string[]): Promise<Float32Array[]> {
+    async embed(texts: string[], prefix: 'query' | 'passage' = 'query'): Promise<Float32Array[]> {
       if (texts.length === 0) return [];
-      // e5 models expect a task prefix. "query: " is the one for symmetric similarity.
-      const output = await extractor(texts.map((t) => `query: ${t}`), { pooling: 'mean', normalize: true });
+      // e5 models expect a task prefix. "query: " is the one for symmetric similarity and for
+      // questions; "passage: " is for documents that answer them (help articles).
+      const output = await extractor(texts.map((t) => `${prefix}: ${t}`), { pooling: 'mean', normalize: true });
       const data = output.data as Float32Array;
       const dims = output.dims[output.dims.length - 1] as number;
       const out: Float32Array[] = [];

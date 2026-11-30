@@ -1,0 +1,19 @@
+{
+  "_comment": "Insight thresholds. Any key from DEFAULT_INSIGHT_PARAMS in src/insights/detect.ts can be set here. See docs/DECISIONS.md.",
+  "helpCenters": {
+    "kiwi-sizing-chart": "kiwi",
+    "evey-event-and-tickets": "evey",
+    "preorder-now": "preorder",
+    "automatic-discount-and-gifts": "adu",
+    "boxup-product-builder": "bundle_builder",
+    "quantity-breaks-now": "bulk_discounts",
+    "wholesale-pricing-now": "wholesale",
+    "kiwi-return-saver": "kiwi_returns",
+    "kiwi-product-variants": "kiwi_variants",
+    "ultimate-upsell": "ultimate_upsell",
+    "flash-countdown-timer": "flash",
+    "flash-announcement-bar": "flash",
+    "flash-ai-chatbot": "flash",
+    "flash-free-gift-upsell": "free_gift"
+  }
+}

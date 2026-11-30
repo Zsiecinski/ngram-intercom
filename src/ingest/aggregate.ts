@@ -306,5 +306,11 @@ export function reclassifyKinds(db: Db): Record<string, number> {
       counts[result.kind] = (counts[result.kind] ?? 0) + 1;
     }
   })();
+  // Topics flagged as outreach or machine-sent mail keep their conversations out of the corpus.
+  const moved = db.prepare(
+    `UPDATE conversations SET kind = CASE (SELECT noise FROM topics t WHERE t.id = conversations.topic_id) WHEN 'outreach' THEN 'bulk_email' ELSE 'notification' END
+     WHERE deleted = 0 AND kind = 'merchant_request' AND topic_id IN (SELECT id FROM topics WHERE noise IN ('outreach', 'automated'))`,
+  ).run().changes;
+  if (moved > 0) counts.byTopic = moved;
   return counts;
 }

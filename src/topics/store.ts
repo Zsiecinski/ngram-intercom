@@ -35,11 +35,11 @@ export const TOPIC_PARAMS: TopicParams = {
   phrasesPerTopic: 8,
 };
 
-function f32ToBuffer(v: Float32Array): Buffer {
+export function f32ToBuffer(v: Float32Array): Buffer {
   return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
 }
 
-function bufferToF32(b: Buffer): Float32Array {
+export function bufferToF32(b: Buffer): Float32Array {
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 }
 
@@ -95,7 +95,7 @@ interface Loaded {
 /** A language needs this many embedded requests to get its own mean. Smaller ones use the overall mean. */
 const LANGUAGE_MEAN_MIN = 40;
 
-interface Means {
+export interface Means {
   all: Vec;
   byLang: Map<string, Vec>;
 }
@@ -105,7 +105,7 @@ interface Means {
  * near every other German request whatever the subject. Subtracting the mean of the request's own
  * language removes that "this is German" direction, so requests group by subject across languages.
  */
-function corpusMeans(db: Db, model: string, recompute = false): Means | null {
+export function corpusMeans(db: Db, model: string, recompute = false): Means | null {
   const row = db.prepare('SELECT value FROM sync_state WHERE key = ?').get(MEAN_KEY(model)) as { value: string } | undefined;
   if (row && !recompute) {
     const stored = JSON.parse(row.value) as { all: string; byLang: Record<string, string> };

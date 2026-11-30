@@ -124,6 +124,102 @@ async function moversCommand(opts: Record<string, string>): Promise<Record<strin
   }
 }
 
+/**
+ * Topics step: embeds new requests locally, places them into topics (or fits topics on the first
+ * run), refreshes phrases, names topics, flags topics that are not merchant requests, and groups
+ * topics into themes. --refit rebuilds topics, --refit-themes rebuilds themes.
+ */
+async function topicsCommand(opts: Record<string, string>): Promise<Record<string, unknown>> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const { createLocalEmbedder } = await import('./topics/embed.js');
+  const { assignAndDiscover, computeTopicPhrases, embedPending, fitTopics, topicCoverage } = await import('./topics/store.js');
+  const { claudeNameTopics, nameTopics } = await import('./topics/name.js');
+  const { applyTopicKinds, assignThemes, claudeNameThemes, claudeNoise, fitThemes, flagNoise, nameThemes } = await import('./topics/themes.js');
+  const { loadClassifierConfig } = await import('./movers/classify.js');
+  const { rebuildNgramWeekly, rebuildWeeklyTotals } = await import('./ingest/aggregate.js');
+  const { syncAppsToDb } = await import('./ingest/apps.js');
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    const apps = loadAppsConfig('config/apps.json');
+    syncAppsToDb(db, apps);
+    const logger = createLogger(config.logLevel);
+    const lists = wordListsByLanguage('config');
+    const now = Math.floor(Date.now() / 1000);
+    const t0 = Date.now();
+    const embedder = await createLocalEmbedder(config.dataDir);
+    const stop = stopSignal();
+    const embedded = await embedPending(db, embedder, { lists, shouldStop: stop, onProgress: (done, total) => { if (done % 2000 < 16) logger.info({ done, total }, 'embedding'); } });
+    const tEmbed = Date.now();
+    const have = (db.prepare('SELECT COUNT(*) AS n FROM topics').get() as { n: number }).n;
+    const fit = opts.refit === 'true' || have === 0 ? fitTopics(db, embedder.model, now) : null;
+    const placed = assignAndDiscover(db, embedder.model, now);
+    const phrases = computeTopicPhrases(db, lists);
+    const useApi = !!config.anthropicApiKey && opts['no-name'] !== 'true';
+    const model = loadClassifierConfig().model;
+    const appNames = new Map(apps.apps.map((x) => [x.key, x.name]));
+    const naming = await nameTopics(db, appNames, {
+      name: useApi ? claudeNameTopics : undefined,
+      skipped: !config.anthropicApiKey ? 'ANTHROPIC_API_KEY is not set' : opts['no-name'] === 'true' ? 'turned off for this run' : null,
+      model, rename: opts.rename === 'true', logger,
+    }, now);
+    const noise = await flagNoise(db, { classify: useApi ? claudeNoise : undefined, model, redo: opts['reflag'] === 'true', logger }, now);
+    const moved = applyTopicKinds(db);
+    if (moved.changed > 0) {
+      rebuildWeeklyTotals(db, moved.weeks);
+      rebuildNgramWeekly(db, lists, moved.weeks);
+    }
+    const haveThemes = (db.prepare('SELECT COUNT(*) AS n FROM themes').get() as { n: number }).n;
+    const themeFit = opts['refit-themes'] === 'true' || fit || haveThemes === 0 ? fitThemes(db, now) : null;
+    const themePlaced = assignThemes(db, now);
+    const themeNaming = await nameThemes(db, appNames, { name: useApi ? claudeNameThemes : undefined, model, rename: opts.rename === 'true' || !!themeFit, logger }, now);
+    return {
+      insightMode: config.insightMode, model: embedder.model, embedded, fit, placed, phrases, naming, noise, movedOutOfCorpus: moved.changed,
+      themes: { fit: themeFit, placed: themePlaced, naming: themeNaming, count: (db.prepare('SELECT COUNT(*) AS n FROM themes').get() as { n: number }).n },
+      coverage: topicCoverage(db),
+      seconds: { embed: Math.round((tEmbed - t0) / 1000), total: Math.round((Date.now() - t0) / 1000) }, rssMb: Math.round(process.memoryUsage().rss / 1048576),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** Insight step: refresh help articles (needs the Intercom token), then detect, write and store. */
+async function insightsCommand(opts: Record<string, string>): Promise<Record<string, unknown>> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const { DEFAULT_MODEL } = await import('./topics/embed.js');
+  const { loadInsightParams, shiftWeek } = await import('./insights/detect.js');
+  const { runInsights, seedEvents } = await import('./insights/build.js');
+  const { lastCompleteWeek } = await import('./query/engine.js');
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    const params = loadInsightParams();
+    const now = Math.floor(Date.now() / 1000);
+    const t0 = Date.now();
+    const out: Record<string, unknown> = { eventsSeeded: seedEvents(db, now) };
+    if (opts['no-articles'] !== 'true' && config.intercomToken) {
+      const { createLocalEmbedder } = await import('./topics/embed.js');
+      const { syncArticles } = await import('./insights/articles.js');
+      try {
+        out.articles = await syncArticles(db, makeClient(config), await createLocalEmbedder(config.dataDir), params, now);
+      } catch (err) {
+        // The feed still works without a fresh article list: the check uses what is stored.
+        out.articles = { error: err instanceof Error ? err.name + ': ' + err.message.slice(0, 200) : 'unknown error' };
+      }
+    } else {
+      out.articles = { skipped: opts['no-articles'] === 'true' ? 'turned off for this run' : 'INTERCOM_TOKEN is not set' };
+    }
+    const last = opts.week ?? lastCompleteWeek(now);
+    const count = Math.max(1, Number(opts.weeks ?? 1) || 1);
+    const weeks = Array.from({ length: count }, (_, i) => shiftWeek(last, -(count - 1 - i)));
+    out.weeks = weeks.map((week) => runInsights({ db, week, params, model: DEFAULT_MODEL, now }));
+    out.seconds = Math.round((Date.now() - t0) / 1000);
+    out.rssMb = Math.round(process.memoryUsage().rss / 1048576);
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const name = argv[0];
   const opts = flags(argv.slice(1));
@@ -255,38 +351,12 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (name === 'topics') {
-    // Embeds new requests locally, places them into topics (or fits topics on the first run),
-    // refreshes top phrases, and names topics. --refit rebuilds every topic from scratch.
-    const config = loadConfig(process.env, { requireSecrets: false });
-    const { createLocalEmbedder } = await import('./topics/embed.js');
-    const { assignAndDiscover, computeTopicPhrases, embedPending, fitTopics, topicCoverage } = await import('./topics/store.js');
-    const { claudeNameTopics, nameTopics } = await import('./topics/name.js');
-    const { loadClassifierConfig } = await import('./movers/classify.js');
-    const { syncAppsToDb } = await import('./ingest/apps.js');
-    const db = openDb(dbPath(config.dataDir));
-    const apps = loadAppsConfig('config/apps.json');
-    syncAppsToDb(db, apps);
-    const logger = createLogger(config.logLevel);
-    const now = Math.floor(Date.now() / 1000);
-    const t0 = Date.now();
-    const embedder = await createLocalEmbedder(config.dataDir);
-    const stop = stopSignal();
-    const embedded = await embedPending(db, embedder, { lists: wordListsByLanguage('config'), shouldStop: stop, onProgress: (done, total) => { if (done % 2000 < 16) logger.info({ done, total }, 'embedding'); } });
-    const tEmbed = Date.now();
-    const have = (db.prepare('SELECT COUNT(*) AS n FROM topics').get() as { n: number }).n;
-    const fit = opts.refit === 'true' || have === 0 ? fitTopics(db, embedder.model, now) : null;
-    const placed = assignAndDiscover(db, embedder.model, now);
-    const phrases = computeTopicPhrases(db, wordListsByLanguage('config'));
-    const naming = await nameTopics(db, new Map(apps.apps.map((a) => [a.key, a.name])), {
-      name: config.anthropicApiKey && opts['no-name'] !== 'true' ? claudeNameTopics : undefined,
-      skipped: !config.anthropicApiKey ? 'ANTHROPIC_API_KEY is not set' : opts['no-name'] === 'true' ? 'turned off for this run' : null,
-      model: loadClassifierConfig().model, rename: opts.rename === 'true', logger,
-    }, now);
-    console.log(JSON.stringify({
-      insightMode: config.insightMode, model: embedder.model, embedded, fit, placed, phrases, naming, coverage: topicCoverage(db),
-      seconds: { embed: Math.round((tEmbed - t0) / 1000), total: Math.round((Date.now() - t0) / 1000) }, rssMb: Math.round(process.memoryUsage().rss / 1048576),
-    }, null, 2));
-    db.close();
+    console.log(JSON.stringify(await topicsCommand(opts), null, 2));
+    return 0;
+  }
+
+  if (name === 'insights') {
+    console.log(JSON.stringify(await insightsCommand(opts), null, 2));
     return 0;
   }
 
@@ -320,7 +390,8 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'movers'.padEnd(18)} score the feed (--week=YYYY-MM-DD --no-classify --confirm-classifier --rebuild-ngrams)`);
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
-    console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics, name them (--refit --no-name --rename)`);
+    console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics and themes, name them (--refit --refit-themes --no-name --rename --reflag)`);
+    console.error(`  ${'insights'.padEnd(18)} refresh help articles, detect what changed, write insights and the brief (--week=YYYY-MM-DD --weeks=8 --no-articles)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }
