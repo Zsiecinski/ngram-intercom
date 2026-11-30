@@ -14,7 +14,7 @@ export const LANGUAGE_NAMES: Record<string, string> = {
 const langName = (code: string) => LANGUAGE_NAMES[code] ?? code;
 
 export const TAGS: Record<SignalKind, string> = {
-  rising: 'Rising', new: 'New', falling: 'Falling', fin_escalation: 'Fin hands off', low_csat: 'Low CSAT', repeat_contact: 'Repeat contact', app_volume: 'Volume', language_shift: 'Language',
+  rising: 'Rising', new: 'New', falling: 'Falling', fin_escalation: 'Fin hands off', low_csat: 'Low CSAT', low_cx: 'Low CX Score', repeat_contact: 'Repeat contact', app_volume: 'Volume', language_shift: 'Language',
 };
 
 /** The fixed list of suggested actions. An insight gets exactly one. */
@@ -59,7 +59,7 @@ export interface InsightData {
     small: boolean;
     concentrated: boolean;
   };
-  handling: { text: string; finRate: number | null; finBaseRate: number | null; csat: number | null; csatBase: number | null; repeatRate: number | null; repeatBaseRate: number | null };
+  handling: { text: string; finRate: number | null; finBaseRate: number | null; csat: number | null; csatBase: number | null; repeatRate: number | null; repeatBaseRate: number | null; cxLowRate?: number | null; cxLowBase?: number | null };
   why: string[];
   gap: GapResult & { text: string };
   action: { key: ActionKey; text: string };
@@ -115,7 +115,7 @@ export function loadConvs(db: Db, from: string, to: string): Conv[] {
     .prepare(
       `SELECT c.id, c.week, COALESCE(c.first_merchant_at, c.created_at) AS at, c.app_key AS app, c.shop_key AS shop, c.contact_hash AS contact, COALESCE(c.language, 'und') AS lang,
               c.segment, c.rating, c.topic_id AS topic,
-              t.theme_id AS theme, c.app_plan AS plan, x.human_reply_secs AS humanSecs
+              t.theme_id AS theme, c.app_plan AS plan, x.human_reply_secs AS humanSecs, x.cx_score AS cx, x.cx_reasons AS cxReasons
        FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id LEFT JOIN conv_extra x ON x.conversation_id = c.id
        WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND c.week >= ? AND c.week <= ?`,
     )
@@ -159,6 +159,21 @@ export function eventsFor(db: Db, week: string, app: string | null): EventNote[]
 
 // ---- text --------------------------------------------------------------------
 
+/** Intercom's reason labels that point at something wrong, in plain words. Others are not shown. */
+const CX_REASONS: Record<string, string> = {
+  'user_effort:high': 'the merchant had to work hard to get an answer',
+  'answer_quality_bot:low': 'a poor answer from Fin',
+  'answer_quality_teammate:low': 'a poor answer from an agent',
+  'product_feedback:negative': 'negative feedback about the product',
+  'policy_feedback:negative': 'negative feedback about a policy',
+  'user_strong_emotion:negative': 'a frustrated merchant',
+};
+
+export function cxReasonText(reasons: Array<{ reason: string; n: number }> | undefined): string {
+  const named = (reasons ?? []).filter((r) => CX_REASONS[r.reason]).slice(0, 3);
+  return named.length ? ` Reasons Intercom gave most often on the low ones: ${named.map((r) => `${CX_REASONS[r.reason]} (${r.n})`).join(', ')}.` : '';
+}
+
 function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightParams): string {
   const { week, window, expected, appWeek, appBase } = c.numbers;
   const w = p.handlingWeeks;
@@ -176,6 +191,8 @@ function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightP
       return `Over the last ${w} weeks Fin handed ${window.escalated} of ${window.fin} of these to a person (${pct(window.escalated / window.fin)}). Across ${appName} it is ${pct(appBase.escalated / Math.max(1, appBase.fin))}. ${perWeek}`;
     case 'low_csat':
       return `Over the last ${w} weeks ${plural(window.rated, 'rating')} average ${one(window.ratingSum / window.rated)} out of 5, and ${window.bad} ${window.bad === 1 ? 'was' : 'were'} 1 or 2. Across ${appName} the average is ${one(appBase.ratingSum / Math.max(1, appBase.rated))}. ${perWeek}`;
+    case 'low_cx':
+      return `Over the last ${w} weeks Intercom's CX Score rated ${window.cxLow} of ${window.cxScored} of these conversations 3 or lower out of 5 (${pct(window.cxLow / Math.max(1, window.cxScored))}). Across ${appName} it is ${pct(appBase.cxLow / Math.max(1, appBase.cxScored))}.${cxReasonText(window.cxReasons)} ${perWeek}`;
     case 'repeat_contact':
       return `Over the last ${w} weeks ${window.repeats} of ${window.themed} requests came from a merchant who had written about the same thing within ${p.repeatDays} days (${pct(window.repeats / Math.max(1, window.themed))}). Across ${appName} it is ${pct(appBase.repeats / Math.max(1, appBase.themed))}. ${perWeek}`;
     case 'app_volume': {
@@ -199,10 +216,13 @@ function handlingText(c: Candidate, appName: string, p: InsightParams): InsightD
   const csat = rate(m.ratingSum, m.rated);
   const csatBase = rate(b.ratingSum, b.rated);
   parts.push(m.rated > 0 ? `${plural(m.rated, 'rating')}, average ${one(csat ?? 0)}${csatBase !== null ? ` (${appName} average ${one(csatBase)})` : ''}.` : 'No ratings.');
+  const cxLowRate = (m.cxScored ?? 0) > 0 ? m.cxLow / m.cxScored : null;
+  const cxLowBase = (b.cxScored ?? 0) > 0 ? b.cxLow / b.cxScored : null;
+  if (cxLowRate !== null) parts.push(`Intercom's CX Score: ${m.cxLow} of ${m.cxScored} scored 3 or lower (${pct(cxLowRate)}${cxLowBase !== null ? `, ${appName} average ${pct(cxLowBase)}` : ''}).`);
   const repeatRate = rate(m.repeats, m.themed);
   if (c.level === 'theme' && m.repeats > 0) parts.push(`${m.repeats} came from a merchant who had already written about this within ${p.repeatDays} days.`);
   if (m.replied >= 3 && m.replyMedian !== null) parts.push(`A person first replied after a median of ${duration(m.replyMedian)}${b.replyMedian !== null ? ` (${appName} median ${duration(b.replyMedian)})` : ''}.`);
-  return { text: `Last ${p.handlingWeeks} weeks: ${parts.join(' ')}`, finRate, finBaseRate: finBase, csat, csatBase, repeatRate, repeatBaseRate: rate(b.repeats, b.themed) };
+  return { text: `Last ${p.handlingWeeks} weeks: ${parts.join(' ')}`, finRate, finBaseRate: finBase, csat, csatBase, repeatRate, repeatBaseRate: rate(b.repeats, b.themed), cxLowRate, cxLowBase };
 }
 
 function gapText(gap: GapResult, appName: string, lang: { code: string; n: number; of: number } | null): string {
@@ -225,7 +245,7 @@ function gapText(gap: GapResult, appName: string, lang: { code: string; n: numbe
 function chooseAction(kind: SignalKind, c: Candidate, label: string | null, gap: GapResult, concentrated: boolean, confidence: string, langGap: boolean): ActionKey {
   const has = (k: SignalKind) => c.signals.some((s) => s.kind === k);
   if (concentrated && c.level === 'theme') return 'contact_shops';
-  if (kind === 'low_csat') return 'review_conversations';
+  if (kind === 'low_csat' || kind === 'low_cx') return 'review_conversations';
   if (kind === 'app_volume') return c.numbers.week.n > c.numbers.expected ? 'plan_staffing' : 'no_action';
   if (kind === 'falling') return 'no_action';
   if (kind === 'language_shift') return langGap ? 'translate_article' : has('fin_escalation') ? 'improve_article' : 'watch';

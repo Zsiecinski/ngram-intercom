@@ -216,12 +216,12 @@ table.feed td:first-child { overflow-wrap: anywhere; }
 .insights { margin-bottom: 20px; }
 .appgroup { margin: 16px 0 6px; font-size: 12px; font-weight: 650; color: var(--muted); text-transform: none; letter-spacing: 0; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .insight { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
-.insight.rising, .insight.new, .insight.fin_escalation, .insight.low_csat, .insight.repeat_contact { border-left-color: var(--up); }
+.insight.rising, .insight.new, .insight.fin_escalation, .insight.low_csat, .insight.low_cx, .insight.repeat_contact { border-left-color: var(--up); }
 .insight.falling { border-left-color: var(--down); }
 .insight.language_shift { border-left-color: var(--warn); }
 .insight-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
 .kind { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
-.kind.rising, .kind.new, .kind.fin_escalation, .kind.low_csat, .kind.repeat_contact { background: #f6dfd6; color: #8a2f12; }
+.kind.rising, .kind.new, .kind.fin_escalation, .kind.low_csat, .kind.low_cx, .kind.repeat_contact { background: #f6dfd6; color: #8a2f12; }
 .kind.falling { background: #dde8f1; color: #1f4f6b; }
 .kind.language_shift { background: #f4e7c4; color: #6f4a00; }
 .kind.also { background: none; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }

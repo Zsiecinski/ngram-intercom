@@ -6,7 +6,7 @@ import { bodyToText, isAutoReply, lineHash, removeBoilerplate, stripFormMetadata
 import { htmlToText } from '../src/ingest/html.js';
 import { deriveSegment, extractMerchantMessages } from '../src/ingest/merchant.js';
 import { conversationGrams, hasContentToken, stripGreetingsAndSignoffs, tokenize } from '../src/ingest/ngrams.js';
-import { processConversation, purgeConversation, upsertConversation, weekOf } from '../src/ingest/pipeline.js';
+import { cxReasonsOf, processConversation, purgeConversation, upsertConversation, weekOf } from '../src/ingest/pipeline.js';
 import { buildNamePatterns, hasUnredactedPii, hashContactId, redact } from '../src/ingest/redact.js';
 import { T0, admin, appsConfig, bot, conv, ctx, fin, finAsAdmin, lead, lists, matcher, part, user } from './fixtures.js';
 
@@ -330,6 +330,16 @@ describe('greeting stripping and n-grams', () => {
 });
 
 describe('database upsert and aggregates', () => {
+  it('stores the CX Score and its reason labels, and nothing free-form', () => {
+    const db = openDb(':memory:');
+    const attrs = { 'CX Score rating': 2, 'CX Score explanation': 'Dana was unhappy about the refund', 'CX Score reasons': [{ name: 'user_effort', value: 'high' }, { name: 'answer_quality_bot', value: 'low' }, { name: 'Dana Whitfield', value: 'high' }, { name: 'product_feedback', value: 'the chart was broken' }, 'text'] };
+    upsertConversation(db, processConversation(conv({ id: 'cx1', sourceBody: 'the size chart does not show on my product page', attrs }), null, ctx()));
+    expect(db.prepare('SELECT cx_score, cx_reasons FROM conv_extra WHERE conversation_id = ?').get('cx1')).toEqual({ cx_score: 2, cx_reasons: '["user_effort:high","answer_quality_bot:low"]' });
+    expect(cxReasonsOf('user_effort')).toEqual([]);
+    upsertConversation(db, processConversation(conv({ id: 'cx2', sourceBody: 'how do I change the size chart colour please', attrs: { 'CX Score rating': 9 } }), null, ctx()));
+    expect(db.prepare('SELECT cx_score, cx_reasons FROM conv_extra WHERE conversation_id = ?').get('cx2')).toEqual({ cx_score: null, cx_reasons: null });
+  });
+
   it('upserts idempotently and replaces messages on change', () => {
     const db = openDb(':memory:');
     const c = conv({ id: 'c1', sourceBody: 'first message about bundles', parts: [part('comment', user(), 'second message', T0 + 60)] });

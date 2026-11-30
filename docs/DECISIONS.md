@@ -473,3 +473,31 @@ them off is correct. A card can be marked **Expected**. It then leaves the lists
 the Monday mail for good, and is listed under "Hidden as noise" with a "Flag it again" button.
 Unlike Handled (12 weeks, tracks then against now) and Not useful (lowers rank), it is permanent
 and says the true thing. Volume cards cannot be marked.
+
+## CX Score as the satisfaction signal (2026-11-30)
+
+Zach compared the feed with Intercom's own weekly trends. The topics mostly matched, but one of
+Intercom's items rested on its CX Score, which the tool did not collect.
+
+- Intercom's AI scores most closed conversations from 1 to 5. The score is on the conversation
+  as custom attributes: "CX Score rating", "CX Score reasons" and "CX Score explanation". In a
+  sample of 40 closed merchant requests, 34 had one. Ratings left by merchants run at about one
+  a week per theme, which is too few to detect anything.
+- Stored per conversation in `conv_extra`: the score, and the reason labels as "name:value"
+  (for example "user_effort:high"). Only short lower-case identifiers are accepted, so no free
+  text can arrive through that field. The explanation is free text about the conversation and
+  is not stored.
+- New signal `low_cx`: over the 4-week window, the share of scored conversations at 3 or lower
+  is compared with the app's share over the 8 weeks before, with an exact binomial test. Needs
+  8 scored and 4 low in the theme, 30 scored in the app, a gap of 15 points and p of 0.05 or
+  less (`cx` in `config/insights.json`). "3 or lower" follows Intercom's own percentage, which
+  counts 4 and 5 as positive, so the tile on a card can be read against Intercom's reports.
+- `low_csat` is no longer raised. The kind stays so insights stored earlier still render.
+- The card names the reasons Intercom gave most often on the low conversations, limited to the
+  six labels that point at a problem. Labels this code does not know are not shown.
+- Limits, from Intercom's help page: only closed chat or email conversations with at least 2
+  merchant messages and 2 replies get a score, and it can take a few hours to appear. A
+  conversation closed shortly before the nightly sync has no score yet. Whether a later sync picks
+  it up depends on Intercom changing `updated_at` when it adds the score, which is not verified.
+  Check the share of scored conversations per week after a few nights; if recent weeks lag, add
+  a weekly refetch of the last two weeks.

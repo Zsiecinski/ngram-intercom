@@ -158,7 +158,9 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     const tiles = h('div', { class: 'tiles' });
     if (s.fin > 0 && s.finRate !== null) tiles.append(tile('Fin handed to a person', pc(s.finRate), `${s.escalated} of ${s.fin}${s.finBase !== null ? `, usual ${pc(s.finBase)}` : ''}`, s.finBase !== null && s.finRate - s.finBase >= 0.1 ? 'bad' : s.finBase !== null && s.finBase - s.finRate >= 0.1 ? 'good' : ''));
     else tiles.append(tile('Fin', 'Not involved', `${s.requests} requests`));
-    tiles.append(s.rated > 0 && s.csat !== null ? tile('CSAT', s.csat.toFixed(1), `${s.rated} rating${s.rated === 1 ? '' : 's'}${s.csatBase !== null ? `, usual ${s.csatBase.toFixed(1)}` : ''}`, s.csatBase !== null && s.csatBase - s.csat >= 0.5 ? 'bad' : '') : tile('CSAT', 'No ratings', `in ${s.windowWeeks} weeks`));
+    // Intercom's CX Score as Intercom shows it: the share scored 4 or 5. Merchant ratings only when there is no score.
+    if (s.cxScored > 0 && s.cxLowRate !== null) tiles.append(tile('CX Score', pc(1 - s.cxLowRate), `${s.cxScored - s.cxLow} of ${s.cxScored} scored 4 or 5${s.cxLowBase !== null ? `, usual ${pc(1 - s.cxLowBase)}` : ''}`, s.cxLowBase !== null && s.cxLowRate - s.cxLowBase >= 0.1 ? 'bad' : s.cxLowBase !== null && s.cxLowBase - s.cxLowRate >= 0.1 ? 'good' : ''));
+    else tiles.append(s.rated > 0 && s.csat !== null ? tile('CSAT', s.csat.toFixed(1), `${s.rated} rating${s.rated === 1 ? '' : 's'}${s.csatBase !== null ? `, usual ${s.csatBase.toFixed(1)}` : ''}`, s.csatBase !== null && s.csatBase - s.csat >= 0.5 ? 'bad' : '') : tile('CSAT', 'No ratings', `in ${s.windowWeeks} weeks`));
     if (i.level === 'theme') tiles.append(tile('Came back within 14 days', s.repeats > 0 ? pc(s.repeatRate) : 'None', `${s.repeats} of ${s.requests}${s.repeatBase !== null ? `, usual ${pc(s.repeatBase)}` : ''}`, s.repeatRate !== null && s.repeatBase !== null && s.repeats >= 3 && s.repeatRate >= 2 * s.repeatBase ? 'bad' : ''));
     else tiles.append(tile('No reply', String(s.noReply), `of ${s.requests} requests`));
     if (s.replied >= 3 && s.replyMedian !== null) {

@@ -476,6 +476,11 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   `,
+  // 13: Intercom's CX Score (1 to 5, given by Intercom's AI to most closed conversations) and its reason labels
+  `
+  ALTER TABLE conv_extra ADD COLUMN cx_score INTEGER;
+  ALTER TABLE conv_extra ADD COLUMN cx_reasons TEXT;
+  `,
 ];
 
 export function migrate(db: Db): void {

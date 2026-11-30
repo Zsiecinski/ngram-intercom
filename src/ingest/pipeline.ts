@@ -91,7 +91,7 @@ export interface Processed {
   dropped: { autoReplies: number; empty: number; redactedParts: number };
   /** What Fin and agents wrote back, redacted like merchant text. */
   replies: ReplyRow[];
-  extra: { first_reply_secs: number | null; human_reply_secs: number | null; close_secs: number | null; rating_remark: string | null };
+  extra: { first_reply_secs: number | null; human_reply_secs: number | null; close_secs: number | null; rating_remark: string | null; cx_score: number | null; cx_reasons: string | null };
 }
 
 export interface ReplyRow {
@@ -331,13 +331,34 @@ export function processConversation(
   }
   const closeRaw = (conv.statistics as Record<string, unknown> | null | undefined)?.time_to_first_close;
   const remark = !ignoreCsat && typeof conv.conversation_rating?.remark === 'string' ? redact(conv.conversation_rating.remark, names).slice(0, 600).trim() : '';
+  // Intercom's own score for the conversation. The explanation text that comes with it is not kept.
+  const cxRaw = attrs['CX Score rating'];
+  const cxScore = !excluded && typeof cxRaw === 'number' && cxRaw >= 1 && cxRaw <= 5 ? Math.round(cxRaw) : null;
+  const cxReasons = cxReasonsOf(attrs['CX Score reasons']);
   const extra = {
     first_reply_secs: firstReplyAt !== null && firstMerchantAt !== null ? firstReplyAt - firstMerchantAt : null,
     human_reply_secs: humanReplyAt !== null && firstMerchantAt !== null ? humanReplyAt - firstMerchantAt : null,
     close_secs: typeof closeRaw === 'number' && closeRaw >= 0 ? Math.round(closeRaw) : null,
     rating_remark: remark || null,
+    cx_score: cxScore,
+    cx_reasons: cxScore !== null && cxReasons.length ? JSON.stringify(cxReasons) : null,
   };
   return { row, messages, unknownPartTypes: extracted.unknownPartTypes, dropped, replies, extra };
+}
+
+/**
+ * Reason labels Intercom attaches to a CX Score, as "name:value" ("user_effort:high"). Only short
+ * lower-case identifiers are kept, so nothing free-form can come through this field.
+ */
+export function cxReasonsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ident = /^[a-z][a-z_]{0,39}$/;
+  const out: string[] = [];
+  for (const item of raw) {
+    const r = item as { name?: unknown; value?: unknown } | null;
+    if (r && typeof r.name === 'string' && typeof r.value === 'string' && ident.test(r.name) && ident.test(r.value)) out.push(`${r.name}:${r.value}`);
+  }
+  return [...new Set(out)].slice(0, 8);
 }
 
 const CONV_COLUMNS: Array<keyof ConversationRow> = [
@@ -391,7 +412,7 @@ export function upsertConversation(db: Db, processed: Processed): UpsertResult {
     const addReply = db.prepare('INSERT INTO replies (id, conversation_id, created_at, seq, author, text) VALUES (@id, @conversation_id, @created_at, @seq, @author, @text) ON CONFLICT (id) DO NOTHING');
     for (const r of processed.replies ?? []) addReply.run(r);
     if (processed.extra) {
-      db.prepare('INSERT INTO conv_extra (conversation_id, first_reply_secs, human_reply_secs, close_secs, rating_remark) VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversation_id) DO UPDATE SET first_reply_secs = excluded.first_reply_secs, human_reply_secs = excluded.human_reply_secs, close_secs = excluded.close_secs, rating_remark = excluded.rating_remark').run(row.id, processed.extra.first_reply_secs, processed.extra.human_reply_secs, processed.extra.close_secs, processed.extra.rating_remark);
+      db.prepare('INSERT INTO conv_extra (conversation_id, first_reply_secs, human_reply_secs, close_secs, rating_remark, cx_score, cx_reasons) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (conversation_id) DO UPDATE SET first_reply_secs = excluded.first_reply_secs, human_reply_secs = excluded.human_reply_secs, close_secs = excluded.close_secs, rating_remark = excluded.rating_remark, cx_score = excluded.cx_score, cx_reasons = excluded.cx_reasons').run(row.id, processed.extra.first_reply_secs, processed.extra.human_reply_secs, processed.extra.close_secs, processed.extra.rating_remark, processed.extra.cx_score, processed.extra.cx_reasons);
     }
     const weeks = [...new Set([old?.week, row.week].filter((w): w is string => typeof w === 'string'))];
     return { weeks: sameRow && sameMessages ? [] : weeks, changed: !(sameRow && sameMessages) };

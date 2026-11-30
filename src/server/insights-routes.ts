@@ -86,7 +86,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
     const savedDraft = db.prepare("SELECT article_id AS id, url FROM insight_drafts WHERE week = ? AND key = ? AND status = 'saved'");
     const present = (r: Row, feedback: Map<string, { useful: number; reason: string | null }>) => {
       const d = JSON.parse(r.data_json) as InsightData;
-      const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'repeat_contact';
+      const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'low_cx' || d.kind === 'repeat_contact';
       const ids = handlingLed ? d.windowIds : d.weekIds;
       // Examples: the requests closest to the centre of their topic say most clearly what it is about.
       const examples = ids
@@ -106,6 +106,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
           windowWeeks: d.numbers.windowWeeks, requests: d.numbers.window.n, fin: d.numbers.window.fin, escalated: d.numbers.window.escalated, finRate: d.handling.finRate, finBase: d.handling.finBaseRate,
           rated: d.numbers.window.rated, csat: d.handling.csat, csatBase: d.handling.csatBase, repeats: d.numbers.window.repeats, repeatRate: d.handling.repeatRate, repeatBase: d.handling.repeatBaseRate,
           noReply: d.numbers.window.noReply, humanOnly: d.numbers.window.humanOnly,
+          cxScored: d.numbers.window.cxScored ?? 0, cxLow: d.numbers.window.cxLow ?? 0, cxLowRate: d.handling.cxLowRate ?? null, cxLowBase: d.handling.cxLowBase ?? null,
           replied: d.numbers.window.replied ?? 0, replyMedian: d.numbers.window.replyMedian ?? null, paid: d.numbers.window.paid ?? 0,
         },
         series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,

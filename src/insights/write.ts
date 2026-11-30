@@ -219,7 +219,7 @@ export async function enrichInsights(db: Db, week: string, opts: { write: WriteF
     if (d.level === 'app') continue;
     if (result.considered >= (opts.max ?? 15)) break;
     result.considered += 1;
-    const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'repeat_contact';
+    const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'low_cx' || d.kind === 'repeat_contact';
     const ids = handlingLed || d.level === 'language' ? d.windowIds : d.weekIds.length >= 5 ? d.weekIds : d.windowIds;
     const excerpts = ids
       .map((id) => ({ id, meta: conv.get(id) as { lang: string; segment: string; sim: number | null } | undefined, text: (firstText.get(id) as { text: string } | undefined)?.text ?? '' }))

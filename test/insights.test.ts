@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/schema.js';
 import { parseArticleUrl } from '../src/insights/articles.js';
-import { ACTIONS, buildBrief, buildInsights, eventsFor, runInsights, seedEvents } from '../src/insights/build.js';
+import { ACTIONS, buildBrief, buildInsights, cxReasonText, eventsFor, runInsights, seedEvents } from '../src/insights/build.js';
 import { binomialUpperTail, type Conv, DEFAULT_INSIGHT_PARAMS, detect, findRepeats, impactOf, shiftWeek, windows } from '../src/insights/detect.js';
 import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/topics/themes.js';
 import { checkBullets, checkSentences, enrichBriefs, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
@@ -57,6 +57,27 @@ describe('detectors', () => {
     expect(impactOf(rising, p).shops).toBe(12);
     expect(impactOf(loud, p)).toMatchObject({ shops: 1, concentrated: true });
     expect(impactOf(rising, p).impact).toBeGreaterThan(impactOf(loud, p).impact * 3);
+  });
+
+  it('flags a theme Intercom scores low far more often than the rest of the app', () => {
+    const convs = background();
+    const w = windows(WEEK, p);
+    let i = 5000;
+    // The app as a whole: 6 scored a week, one of them low.
+    for (const week of [...w.handlingBase, ...w.window]) for (let k = 0; k < 6; k++) convs.push(conv(i++, week, { theme: 9, topic: 9, cx: k === 0 ? 3 : 5 }));
+    // Theme 4: 4 a week over the window, 3 of them low. Theme 5: the same volume at the app's usual rate.
+    for (const week of w.window) {
+      for (let k = 0; k < 4; k++) convs.push(conv(i++, week, { theme: 4, topic: 4, cx: k < 3 ? 2 : 5, cxReasons: k < 3 ? JSON.stringify(k < 2 ? ['user_effort:high', 'answer_quality_bot:low'] : ['user_effort:high']) : null }));
+      for (let k = 0; k < 6; k++) convs.push(conv(i++, week, { theme: 5, topic: 5, cx: k === 0 ? 3 : 4 }));
+    }
+    const found = detect(convs, WEEK, p);
+    const low = found.find((c) => c.key === 'theme:4')!;
+    expect(low.signals.map((s) => s.kind)).toContain('low_cx');
+    expect(low.numbers.window).toMatchObject({ cxScored: 16, cxLow: 12, cxReasons: [{ reason: 'user_effort:high', n: 12 }, { reason: 'answer_quality_bot:low', n: 8 }] });
+    expect(low.numbers.appBase).toMatchObject({ cxScored: 48, cxLow: 8 });
+    expect(found.find((c) => c.key === 'theme:5')?.signals.map((s) => s.kind) ?? []).not.toContain('low_cx');
+    expect(cxReasonText(low.numbers.window.cxReasons)).toBe(' Reasons Intercom gave most often on the low ones: the merchant had to work hard to get an answer (12), a poor answer from Fin (8).');
+    expect(cxReasonText([{ reason: 'user_effort:low', n: 3 }])).toBe('');
   });
 
   it('does not flag a theme at its usual level', () => {
