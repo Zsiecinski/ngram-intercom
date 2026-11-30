@@ -204,6 +204,56 @@ async function main(argv: string[]): Promise<number> {
     return stats.stopped ? 3 : stats.failed ? 1 : 0;
   }
 
+  if (name === 'embed:bench') {
+    // Measures the local embedding model on real requests: speed, memory, and how well
+    // similarity separates same-topic from unrelated text. Prints numbers only.
+    const config = loadConfig(process.env, { requireSecrets: false });
+    const { createLocalEmbedder, requestText, cosine } = await import('./topics/embed.js');
+    const db = openDb(dbPath(config.dataDir));
+    const n = Number(opts.n ?? 400);
+    const t0 = Date.now();
+    const embedder = await createLocalEmbedder(config.dataDir, opts.model);
+    const loadMs = Date.now() - t0;
+    const ids = (db.prepare("SELECT id FROM conversations WHERE deleted = 0 AND excluded IS NULL AND kind = 'merchant_request' AND merchant_msg_count > 0 ORDER BY random() LIMIT ?").all(n) as Array<{ id: string }>).map((r) => r.id);
+    const msgs = db.prepare('SELECT text FROM messages WHERE conversation_id = ? ORDER BY seq LIMIT 3');
+    const texts = ids.map((id) => requestText((msgs.all(id) as Array<{ text: string }>).map((m) => m.text)));
+    const batch = Number(opts.batch ?? 16);
+    const vectors: Float32Array[] = [];
+    const t1 = Date.now();
+    for (let i = 0; i < texts.length; i += batch) vectors.push(...(await embedder.embed(texts.slice(i, i + batch))));
+    const seconds = (Date.now() - t1) / 1000;
+    // Similarity spread between random pairs, to calibrate thresholds.
+    const sims: number[] = [];
+    for (let i = 0; i + 1 < vectors.length; i += 2) sims.push(cosine(vectors[i]!, vectors[i + 1]!));
+    sims.sort((a, b) => a - b);
+    const q = (p: number) => Number(sims[Math.floor(p * (sims.length - 1))]!.toFixed(3));
+    const probe = await embedder.embed([
+      'I was charged twice this month, please refund the second payment',
+      'There is a double charge on my account, I need my money back',
+      'Mir wurde der Betrag doppelt abgebucht, bitte erstatten Sie eine Zahlung',
+      'The size chart does not show on my product page',
+      'How do I add a custom field to the ticket checkout form',
+    ]);
+    const total = (db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE deleted = 0 AND excluded IS NULL AND kind = 'merchant_request' AND merchant_msg_count > 0").get() as { n: number }).n;
+    console.log(JSON.stringify({
+      model: embedder.model, dims: vectors[0]?.length ?? 0, loadSeconds: Number((loadMs / 1000).toFixed(1)), embedded: texts.length,
+      avgChars: Math.round(texts.reduce((a, t) => a + t.length, 0) / Math.max(1, texts.length)),
+      seconds: Number(seconds.toFixed(1)), perSecond: Number((texts.length / seconds).toFixed(1)),
+      estimateAllMinutes: Number((total / (texts.length / seconds) / 60).toFixed(1)), conversationsToEmbed: total,
+      rssMb: Math.round(process.memoryUsage().rss / 1048576),
+      randomPairSimilarity: { p05: q(0.05), p50: q(0.5), p95: q(0.95), max: q(1) },
+      probes: {
+        englishParaphrase: Number(cosine(probe[0]!, probe[1]!).toFixed(3)),
+        englishVsGermanSameMeaning: Number(cosine(probe[0]!, probe[2]!).toFixed(3)),
+        unrelatedA: Number(cosine(probe[0]!, probe[3]!).toFixed(3)),
+        unrelatedB: Number(cosine(probe[0]!, probe[4]!).toFixed(3)),
+        unrelatedC: Number(cosine(probe[3]!, probe[4]!).toFixed(3)),
+      },
+    }, null, 2));
+    db.close();
+    return 0;
+  }
+
   if (name === 'reclassify') {
     const config = loadConfig(process.env, { requireSecrets: false });
     const { reclassifyKinds } = await import('./ingest/aggregate.js');
