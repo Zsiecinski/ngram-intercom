@@ -177,3 +177,47 @@ mixed-language threads and short text.
    stopword-edged fragments, name each story with the classifier.
 4. Falling uses an exact test.
 5. Rank by impact (shops, size of change, escalation above baseline), not only unusualness.
+
+## 8. After the email refetch and rebuild (same day)
+
+Confirmed by Zach, then done: the 7,146 email conversations were fetched again (7,226 API calls,
+0 failures) so the detector could read footers that an earlier cleanup had stripped from stored
+text. The numbers in section 1 were measured before that and understate bulk mail.
+
+| Kind | Before refetch | After refetch |
+|---|---|---|
+| merchant_request | 21,861 | 20,737 |
+| bulk_email | 807 | 2,041 |
+| auto_reply (every merchant message was an auto-reply) | not separable | 933 |
+| notification | 13 | 13 |
+| other (no merchant text, or excluded) | 2,093 | 1,050 |
+
+Last 12 complete weeks, after the refetch:
+
+| Week of | Merchant requests | Bulk email | Bulk share |
+|---|---|---|---|
+| Sep 7 | 361 | 32 | 8% |
+| Sep 14 | 354 | 27 | 7% |
+| Sep 21 | 345 | 26 | 7% |
+| Sep 28 | 404 | 18 | 4% |
+| Oct 5 | 373 | 19 | 5% |
+| Oct 12 | 349 | 22 | 6% |
+| Oct 19 | 344 | 23 | 6% |
+| Oct 26 | 279 | 22 | 7% |
+| Nov 2 | 272 | 25 | 8% |
+| Nov 9 | 236 | 48 | 17% |
+| Nov 16 | 270 | 40 | 13% |
+| **Nov 23** | **227** | **73** | **24%** |
+
+So bulk mail was about 6% of the inbox in a normal week and a quarter of it in Black Friday week.
+
+The feed for Nov 23 to Nov 29 on the rebuilt, English-only corpus (166 English merchant requests
+out of 227 in all languages): Rising went from 40 rows to 9, New from 8 to 0, Falling from 0 to 8.
+Every promotional phrase is gone ("unsubscribe", "sitewide", "40 off", "no code", "midnight",
+"receive these emails"). On the Evey tab "den" and "eine" no longer rank (hidden as background and
+content rule), and no German word ranks on any English tab. Feed and chart agree on all 17 rows
+checked. The PII scan is still zero.
+
+What is still weak, and why phases 4 to 6 are needed: the surviving rows are mostly single words
+("longer", "gift", "badge", "four", "builder"). A word is not an insight. Grouping messages by
+meaning, then describing each group, is the next step.
