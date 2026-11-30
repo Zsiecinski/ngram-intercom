@@ -96,7 +96,11 @@ async function moversCommand(opts: Record<string, string>): Promise<Record<strin
     const now = () => Math.floor(Date.now() / 1000);
     syncAppsToDb(db, loadAppsConfig('config/apps.json'));
     if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
-    if (opts['rebuild-ngrams'] === 'true') {
+    if (opts.reclean === 'true') {
+      const { recleanMessages } = await import('./ingest/aggregate.js');
+      console.error(JSON.stringify(recleanMessages(db)));
+    }
+    if (opts['rebuild-ngrams'] === 'true' || opts.reclean === 'true') {
       rebuildWeeklyTotals(db);
       console.error(JSON.stringify(rebuildNgramWeekly(db, lists)));
     }

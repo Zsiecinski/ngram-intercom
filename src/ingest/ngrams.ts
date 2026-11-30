@@ -110,6 +110,8 @@ export function conversationGrams(messages: string[], lists: WordLists, maxN = 3
         if (slice.every((t) => NUMERIC_RE.test(t))) continue;
         if (n === 1 && slice[0]!.length < 2) continue;
         if (slice.some((t) => t.length > 40)) continue;
+        // Number-heavy grams are ids, amounts or pieces of a phone number, not topics.
+        if (slice.reduce((digits, t) => digits + (NUMERIC_RE.test(t) ? t.length : 0), 0) >= 7) continue;
         const gram = slice.join(' ');
         if (!grams.has(gram)) grams.set(gram, n);
       }

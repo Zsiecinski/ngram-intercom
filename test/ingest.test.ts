@@ -163,6 +163,16 @@ describe('redaction', () => {
     expect(redact('charged 29.99 on 2026-11-02 for order 10423, 3 times')).toBe('charged 29.99 on 2026-11-02 for order 10423, 3 times');
     expect(redact('ticket from 02/11/2026 10:30 still open')).toBe('ticket from 02/11/2026 10:30 still open');
   });
+  it('phone matching stays on one line and never leaves a long digit run behind', () => {
+    // The next line starts with digits: the phone must still be caught on its own line.
+    expect(redact('Ph:555-123-4567\n90210 Main Street')).toBe('Ph:[PHONE]\n90210 Main Street');
+    expect(redact('ref 1234 5678 9012 3456 7890 end')).toBe('ref [TOKEN] end');
+    expect(hasUnredactedPii(redact('Ph:555-123-4567\n12345 67890 12345'))).toBeNull();
+    const numeric = [...conversationGrams(['call 07911 123456 today or ticket 1234567'], lists).keys()];
+    // Grams carrying 7 or more digits in numeric tokens are dropped: no split phone number, no long id.
+    expect(numeric.some((k) => /07911 123456|1234567/.test(k))).toBe(false);
+    expect(numeric).toContain('call');
+  });
   it('redacts long tokens, keys, hex and base64', () => {
     expect(redact(`key ${FAKE_KEY} ok`)).toBe('key [TOKEN] ok');
     expect(redact('hash 9f86d081884c7d659a2feaa0c55ad015 here')).toBe('hash [TOKEN] here');

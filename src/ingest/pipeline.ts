@@ -189,7 +189,8 @@ export function processConversation(
     }
     // Redaction runs before boilerplate hashing so stored line hashes never depend on raw PII.
     text = redact(text, names);
-    text = removeBoilerplate(text, ctx.boilerplate);
+    // Redact again after lines were removed: removing a line can bring two fragments together.
+    text = redact(removeBoilerplate(text, ctx.boilerplate), names);
     if (!/[\p{L}\p{N}]/u.test(text)) {
       dropped.empty += 1;
       continue;

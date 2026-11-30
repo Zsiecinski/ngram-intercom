@@ -1,6 +1,37 @@
 import type { Db } from '../db/schema.js';
 import { boilerplateCandidates, removeBoilerplate, textHash } from './clean.js';
 import { conversationGrams, type WordLists } from './ngrams.js';
+import { redact } from './redact.js';
+
+/**
+ * Reapplies redaction and boilerplate removal to every stored message (after the rules change).
+ * Contact names are not available here, but they were already replaced at ingest.
+ */
+export function recleanMessages(db: Db): { scanned: number; changed: number; removed: number } {
+  const boilerplate = loadBoilerplate(db);
+  const result = { scanned: 0, changed: 0, removed: 0 };
+  const touched = new Set<string>();
+  db.transaction(() => {
+    const update = db.prepare('UPDATE messages SET text = ?, text_hash = ? WHERE rid = ?');
+    const remove = db.prepare('DELETE FROM messages WHERE rid = ?');
+    for (const m of db.prepare('SELECT rid, conversation_id AS cid, text FROM messages').all() as Array<{ rid: number; cid: string; text: string }>) {
+      result.scanned += 1;
+      const cleaned = redact(removeBoilerplate(redact(m.text), boilerplate));
+      if (cleaned === m.text) continue;
+      touched.add(m.cid);
+      if (/[\p{L}\p{N}]/u.test(cleaned)) {
+        update.run(cleaned, textHash(cleaned), m.rid);
+        result.changed += 1;
+      } else {
+        remove.run(m.rid);
+        result.removed += 1;
+      }
+    }
+    const recount = db.prepare('UPDATE conversations SET merchant_msg_count = (SELECT COUNT(*) FROM messages WHERE conversation_id = conversations.id) WHERE id = ?');
+    for (const cid of touched) recount.run(cid);
+  })();
+  return result;
+}
 
 /** The corpus: conversations that count toward totals, charts and the feed. */
 export const CORPUS = `deleted = 0 AND excluded IS NULL AND merchant_msg_count > 0 AND week IS NOT NULL`;
@@ -161,7 +192,7 @@ export function rebuildBoilerplate(db: Db, minConvs: number, now: number): { fla
     const remove = db.prepare('DELETE FROM messages WHERE rid = ?');
     const rows = db.prepare('SELECT rid, conversation_id AS cid, text FROM messages').all() as Array<{ rid: number; cid: string; text: string }>;
     for (const m of rows) {
-      const cleaned = removeBoilerplate(m.text, boilerplate);
+      const cleaned = redact(removeBoilerplate(m.text, boilerplate));
       if (cleaned === m.text) continue;
       messagesChanged += 1;
       touched.add(m.cid);

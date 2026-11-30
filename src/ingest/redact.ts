@@ -13,7 +13,8 @@ const BARE_DOMAIN_RE = new RegExp(
 const LONG_DIGITS_RE = /(?<![\w.])\d{16,}(?![\w])/g;
 const TOKEN_RE = /(?<![\w/+=-])[A-Za-z0-9_+/=-]{24,}(?![\w/+=-])/g;
 const HEX_RE = /(?<![\w-])(?=[0-9a-f-]*[a-f])(?=[0-9a-f-]*\d)[0-9a-f]{8}(?:-?[0-9a-f]{4,}){2,}(?![\w-])|(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{16,}(?![\w-])/gi;
-const PHONE_RE = /(?<![\w.#/-])\+?\(?\d[\d\s().-]{7,}\d(?![\w-])/g;
+// Space and tab only, never a newline: a match must not run on into digits on the next line.
+const PHONE_RE = /(?<![\w.#/-])\+?\(?\d[\d \t().-]{7,}\d(?![\w-])/g;
 const DATE_LIKE_RE = /^\(?\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|^\(?\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?!\d)/;
 
 function escapeRegExp(text: string): string {
@@ -88,8 +89,9 @@ export function redact(text: string, names?: NamePatterns): string {
     t = t.replace(LONG_DIGITS_RE, '[TOKEN]');
     t = t.replace(PHONE_RE, (m) => {
       const digits = m.replace(/\D/g, '').length;
-      if (digits < 9 || digits > 15 || DATE_LIKE_RE.test(m)) return m;
-      return '[PHONE]';
+      if (digits < 9 || DATE_LIKE_RE.test(m)) return m;
+      // Too long for a phone number: still a long identifier, so it is masked rather than kept.
+      return digits > 15 ? '[TOKEN]' : '[PHONE]';
     });
     if (names) {
       for (const re of names.full) t = t.replace(re, '[NAME]');
@@ -114,14 +116,14 @@ function protect(text: string, fn: (chunk: string) => string): string {
 /** Patterns used by the acceptance scan: any hit in stored text is a redaction failure. */
 export const PII_SCAN = {
   email: /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i,
-  phone: /(?<![\w.#/-])\+?\(?\d[\d\s().-]{7,}\d(?![\w-])/,
+  phone: /(?<![\w.#/-])\+?\(?\d[\d \t().-]{7,}\d(?![\w-])/,
 };
 
 export function hasUnredactedPii(text: string): 'email' | 'phone' | null {
   if (PII_SCAN.email.test(text)) return 'email';
   for (const m of text.matchAll(new RegExp(PII_SCAN.phone, 'g'))) {
     const digits = m[0].replace(/\D/g, '').length;
-    if (digits >= 9 && digits <= 15 && !DATE_LIKE_RE.test(m[0])) return 'phone';
+    if (digits >= 9 && !DATE_LIKE_RE.test(m[0])) return 'phone';
   }
   return null;
 }
