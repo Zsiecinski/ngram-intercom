@@ -34,7 +34,8 @@ export type SendFn = (config: MailConfig, mail: Mail) => Promise<string>;
 export const sendMail: SendFn = async (config, mail) => {
   const local = /^smtp:\/\/(127\.0\.0\.1|localhost)/.test(config.smtpUrl);
   // The local mail service has no certificate worth checking; a remote one must have a valid one.
-  const transport = nodemailer.createTransport(config.smtpUrl, local ? { ignoreTLS: true } : {});
+  const url = new URL(config.smtpUrl);
+  const transport = local ? nodemailer.createTransport({ host: url.hostname, port: Number(url.port || 25), secure: false, ignoreTLS: true }) : nodemailer.createTransport(config.smtpUrl);
   const info = await transport.sendMail({ from: config.from, to: config.to, subject: mail.subject, text: mail.text, html: mail.html });
   return String(info.response ?? info.messageId ?? 'sent');
 };
@@ -57,8 +58,10 @@ export function briefMail(db: Db, week: string, config: MailConfig): Mail | null
   const handled = new Set((db.prepare('SELECT key FROM insight_handled').all() as Array<{ key: string }>).map((r) => r.key));
   const insights = (db.prepare("SELECT app_key, key, title, shops, data_json FROM insights WHERE week = ? AND status = 'shown' AND shops >= 5 ORDER BY impact DESC LIMIT 12").all(week) as Array<{ app_key: string; key: string; title: string; shops: number; data_json: string }>)
     .filter((r) => !handled.has(r.key))
-    .map((r) => {
-      const d = JSON.parse(r.data_json) as InsightData;
+    .map((r) => ({ r, d: JSON.parse(r.data_json) as InsightData }))
+    // Volume changes and "no action" items are in the bullets already; this list is things to do.
+    .filter(({ d }) => d.level !== 'app' && d.action.key !== 'no_action')
+    .map(({ r, d }) => {
       return { app: names.get(r.app_key) ?? r.app_key, tag: d.tag, title: r.title, step: d.written?.nextStep || d.action.text };
     })
     .slice(0, 8);
@@ -67,7 +70,7 @@ export function briefMail(db: Db, week: string, config: MailConfig): Mail | null
   const text = [
     `This week in support, ${range}`, '',
     ...bullets.map((b) => `- ${b}`), '',
-    ...(insights.length ? ['What to do:', ...insights.map((i) => `- ${i.app}, ${i.title} (${i.tag}): ${i.step}`), ''] : []),
+    ...(insights.length ? ['What to do:', ...insights.map((i) => `- ${i.title} (${i.app}): ${i.step}`), ''] : []),
     ...(link ? [`Full page: ${link}`] : []),
   ].join('\n');
   const html = shell(
