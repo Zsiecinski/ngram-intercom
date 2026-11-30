@@ -25,7 +25,7 @@ Run `npm run typecheck && npm run lint && npm test` before every commit.
    to `[NAME]`. Contact IDs are stored only as HMAC-SHA256(HASH_SECRET, id). No names, emails or raw
    payloads are stored. The Shopify shop identifier is a store, not a person, and is stored as is.
 4. Raw JSON is allowed only in gitignored `samples/` during Phase 2 and is deleted at the end of Phase 2.
-5. The app binds to 127.0.0.1 only. Public access only through Caddy with HTTPS and basic_auth.
+5. The app binds to 127.0.0.1 only. Public access only through the reverse proxy (nginx on this VPS) with HTTPS and basic auth.
 6. Small commits with clear messages after each verified step. Push to `main` at the end of each phase.
 7. Intercom request budget: default 8 req/s, concurrency 4 (`INTERCOM_RPS`, `INTERCOM_CONCURRENCY`).
    Respect `X-RateLimit-Remaining`; on 429 sleep until `X-RateLimit-Reset` plus jitter; exponential

@@ -63,7 +63,7 @@ export function loadConfig(env: Env = process.env, opts: { requireSecrets?: bool
     anthropicApiKey: anthropic ? anthropic : null,
     // Hard rule: the app only ever binds to loopback. HOST is not configurable beyond that.
     host: '127.0.0.1',
-    port: num(env, 'PORT', 8787, 1, 65535),
+    port: num(env, 'PORT', 8791, 1, 65535),
     dataDir: env.DATA_DIR?.trim() || './data',
     logLevel: env.LOG_LEVEL?.trim() || 'info',
     intercomRps: num(env, 'INTERCOM_RPS', 8, 0.1, 100),
