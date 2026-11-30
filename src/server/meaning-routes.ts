@@ -16,9 +16,9 @@ type Query = Record<string, string | undefined>;
  * a fifth of a topic's requests at 49% precision; going through topics finds most of them.
  */
 export const MEANING_MIN_SIM = 0.5;
-/** Topics count when their centre is at least this similar and within TOPIC_MARGIN of the best one. */
+/** Topics count when their centre is at least this similar and within TOPIC_MARGIN of the best one (0.2 keeps the near-duplicate topics of one subject together). */
 export const TOPIC_MIN_SIM = 0.5;
-export const TOPIC_MARGIN = 0.1;
+export const TOPIC_MARGIN = 0.2;
 
 interface Stored {
   id: string;

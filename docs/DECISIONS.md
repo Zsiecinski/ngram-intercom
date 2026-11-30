@@ -378,7 +378,7 @@ is now set on the VPS.
   are unlike everything else.
 - **Search by meaning goes through topics.** Measured with 60 topic titles as queries: a direct
   cut-off at 0.40 found 19% of the topic's requests at 49% precision. Now a request matches when
-  it is in a topic whose centre is at least 0.50 similar to the query (and within 0.10 of the
+  it is in a topic whose centre is at least 0.50 similar to the query (and within 0.20 of the
   best topic for that app), or is itself at least 0.50 similar.
 - **Charts split by app** first ask which apps have any match, then build lines only for those,
   and take conversation totals from the bucket counts instead of extra queries.
