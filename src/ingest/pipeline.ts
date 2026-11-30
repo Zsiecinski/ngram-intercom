@@ -3,7 +3,7 @@ import type { Db } from '../db/schema.js';
 import type { ConversationDetail } from '../intercom/types.js';
 import type { AppMatcher, AppRuleInput } from './apps.js';
 import { bodyToText, isAutoReply, removeBoilerplate, stripQuotedReplies, stripSignature, textHash } from './clean.js';
-import { bodyFingerprint, classifyKind, type Kind } from './kind.js';
+import { bodyFingerprint, decideKind, extractKindFeatures, type Kind } from './kind.js';
 import { deriveSegment, extractMerchantMessages, finParticipatedLive, type Segment } from './merchant.js';
 import { buildNamePatterns, hashContactId, redact } from './redact.js';
 
@@ -65,6 +65,7 @@ export interface ConversationRow {
   kind: Kind;
   kind_score: number | null;
   kind_signals: string | null;
+  kind_features: string | null;
   body_fp: string | null;
   auto_dropped: number;
 }
@@ -237,16 +238,10 @@ export function processConversation(
   const finLive = finParticipatedLive(conv);
   const segment = deriveSegment(conv);
   const bodyFp = kindTexts[0] ? bodyFingerprint(kindTexts[0]) : null;
-  const kind = excluded
-    ? { kind: 'other' as Kind, score: 0, notificationScore: 0, signals: ['excluded'] }
-    : classifyKind({
-        isEmail,
-        messages: kindTexts,
-        subject: conv.source?.subject ?? null,
-        segment,
-        autoRepliesDropped: dropped.autoReplies,
-        sameBodyContacts: bodyFp && ctx.sameBodyContacts ? ctx.sameBodyContacts(bodyFp, contactHash) : 0,
-      });
+  const features = excluded ? null : extractKindFeatures({ isEmail, messages: kindTexts, subject: conv.source?.subject ?? null, autoRepliesDropped: dropped.autoReplies });
+  const kind = features
+    ? decideKind(features, segment, bodyFp && ctx.sameBodyContacts ? ctx.sameBodyContacts(bodyFp, contactHash) : 0)
+    : { kind: 'other' as Kind, score: 0, notificationScore: 0, signals: ['excluded'] };
 
   const row: ConversationRow = {
     id: String(conv.id),
@@ -287,6 +282,7 @@ export function processConversation(
     kind: kind.kind,
     kind_score: kind.score,
     kind_signals: JSON.stringify(kind.signals),
+    kind_features: features ? JSON.stringify(features) : null,
     body_fp: bodyFp,
     auto_dropped: dropped.autoReplies,
   };
@@ -298,7 +294,7 @@ const CONV_COLUMNS: Array<keyof ConversationRow> = [
   'team_assignee_id', 'admin_assignee_id', 'state', 'source_type', 'channel', 'tags_json', 'plan', 'app_plan', 'language',
   'ai_agent_participated', 'fin_source_type', 'fin_resolution_state', 'fin_last_answer_type', 'segment', 'rating',
   'has_rating_remark', 'merchant_msg_count', 'contact_hash', 'parts_truncated', 'deleted', 'excluded', 'synced_at',
-  'source_url_host', 'fin_source_title', 'contact_app', 'kind', 'kind_score', 'kind_signals', 'body_fp', 'auto_dropped',
+  'source_url_host', 'fin_source_title', 'contact_app', 'kind', 'kind_score', 'kind_signals', 'kind_features', 'body_fp', 'auto_dropped',
 ];
 
 export interface UpsertResult {

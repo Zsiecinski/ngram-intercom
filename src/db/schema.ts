@@ -256,6 +256,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX conversations_body_fp ON conversations (body_fp);
   CREATE INDEX conversations_kind ON conversations (kind, week);
   `,
+  // 4: detector features, so a kind can be recomputed without the original text
+  `
+  ALTER TABLE conversations ADD COLUMN kind_features TEXT;
+  `,
 ];
 
 export function migrate(db: Db): void {

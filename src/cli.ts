@@ -181,6 +181,29 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'sync:refetch') {
+    // Fetches stored conversations again (all email by default) so they pass through the current
+    // ingest pipeline. Resumable: a stopped run continues with what is still pending.
+    const { processQueue, rebuildDerived, serializableStats, startRun, finishRun } = await import('./sync/runner.js');
+    const { reclassifyKinds } = await import('./ingest/aggregate.js');
+    const deps = syncDeps(loadConfig());
+    const where = opts.all === 'true' ? '1 = 1' : "(source_type = 'email' OR channel = 'email')";
+    if (opts.resume !== 'true') {
+      const info = deps.db.prepare(`UPDATE fetch_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE deleted = 0 AND ${where})`).run();
+      console.error(JSON.stringify({ requeued: info.changes }));
+    }
+    const runId = startRun(deps.db, 'refetch');
+    const stats = await processQueue(deps, { shouldStop: stopSignal() });
+    const kinds = stats.stopped ? null : reclassifyKinds(deps.db);
+    const derived = stats.stopped ? null : rebuildDerived(deps, undefined, { boilerplate: true });
+    const kindsAfter = stats.stopped ? null : reclassifyKinds(deps.db);
+    const report = { ...serializableStats(stats), kinds, kindsAfter, derived, apiCalls: deps.client.calls };
+    finishRun(deps.db, runId, stats.stopped || stats.failed ? 'partial' : 'ok', report);
+    console.log(JSON.stringify(report, null, 2));
+    deps.db.close();
+    return stats.stopped ? 3 : stats.failed ? 1 : 0;
+  }
+
   if (name === 'reclassify') {
     const config = loadConfig(process.env, { requireSecrets: false });
     const { reclassifyKinds } = await import('./ingest/aggregate.js');

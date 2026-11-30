@@ -78,86 +78,117 @@ export function bodyFingerprint(text: string): string | null {
   return createHash('sha256').update(norm.slice(0, 400)).digest('hex').slice(0, 20);
 }
 
-export function classifyKind(input: KindInput): KindResult {
-  const signals: string[] = [];
+/**
+ * Everything the decision needs from the message text, as plain numbers and labels. Stored on the
+ * conversation so the kind can be recomputed later (when more senders of the same body arrive, or
+ * when weights change) without the original text, which is not kept.
+ */
+export interface KindFeatures {
+  email: boolean;
+  messages: number;
+  autoDropped: number;
+  footer: string[];
+  promo: string[];
+  notice: string[];
+  urls: number;
+  firstLen: number;
+  asksUs: boolean;
+  laterAsks: boolean;
+  firstPerson: number;
+}
+
+export function extractKindFeatures(input: Pick<KindInput, 'isEmail' | 'messages' | 'subject' | 'autoRepliesDropped'>): KindFeatures {
   const text = input.messages.join('\n');
   const first = input.messages[0] ?? '';
+  return {
+    email: input.isEmail,
+    messages: input.messages.length,
+    autoDropped: input.autoRepliesDropped,
+    footer: hits(text, FOOTER),
+    promo: hits(text, PROMO),
+    notice: hits(`${input.subject ?? ''}\n${text}`, NOTIFICATION),
+    urls: (first.match(URL_MARKER_RE) ?? []).length,
+    firstLen: first.length,
+    asksUs: REQUEST_RE.test(first.slice(0, 1200)),
+    laterAsks: input.messages.slice(1).some((m) => REQUEST_RE.test(m)),
+    firstPerson: (first.slice(0, 800).match(FIRST_PERSON_RE) ?? []).length,
+  };
+}
 
-  if (input.messages.length === 0) {
-    const kind: Kind = input.autoRepliesDropped > 0 ? 'auto_reply' : 'other';
+export function decideKind(f: KindFeatures, segment: string, sameBodyContacts: number): KindResult {
+  const signals: string[] = [];
+  if (f.messages === 0) {
+    const kind: Kind = f.autoDropped > 0 ? 'auto_reply' : 'other';
     return { kind, score: 0, notificationScore: 0, signals: [kind === 'auto_reply' ? 'every merchant message was an auto-reply' : 'no merchant text'] };
   }
-  if (!input.isEmail) return { kind: 'merchant_request', score: 0, notificationScore: 0, signals: ['chat'] };
+  if (!f.email) return { kind: 'merchant_request', score: 0, notificationScore: 0, signals: ['chat'] };
 
   let score = 0;
-  const footer = hits(text, FOOTER);
-  if (footer.length) {
-    score += Math.min(4, footer.length * 2);
-    signals.push(...footer.map((f) => `footer: ${f}`));
+  if (f.footer.length) {
+    score += Math.min(4, f.footer.length * 2);
+    signals.push(...f.footer.map((x) => `footer: ${x}`));
   }
-  const promo = hits(text, PROMO);
-  if (promo.length) {
-    score += Math.min(3, promo.length);
-    signals.push(...promo.map((p) => `promo: ${p}`));
+  if (f.promo.length) {
+    score += Math.min(3, f.promo.length);
+    signals.push(...f.promo.map((x) => `promo: ${x}`));
   }
-  const urls = (first.match(URL_MARKER_RE) ?? []).length;
-  if (urls >= 4) {
-    score += urls >= 10 ? 2 : 1;
-    signals.push(`${urls} links`);
+  if (f.urls >= 4) {
+    score += f.urls >= 10 ? 2 : 1;
+    signals.push(`${f.urls} links`);
   }
-  if (first.length >= 1500) {
-    score += first.length >= 4000 ? 2 : 1;
-    signals.push(`long body (${first.length} chars)`);
+  if (f.firstLen >= 1500) {
+    score += f.firstLen >= 4000 ? 2 : 1;
+    signals.push(`long body (${f.firstLen} chars)`);
   }
-  if (input.sameBodyContacts >= 2) {
+  if (sameBodyContacts >= 2) {
     // The same long opening from several different senders is a template by definition.
-    score += input.sameBodyContacts >= 4 ? 5 : 3;
-    signals.push(`same body from ${input.sameBodyContacts} other contacts`);
+    score += sameBodyContacts >= 4 ? 5 : 3;
+    signals.push(`same body from ${sameBodyContacts} other contacts`);
   }
-  const unanswered = input.segment === 'no_reply' || input.segment === 'fin_unresolved';
+  const unanswered = segment === 'no_reply' || segment === 'fin_unresolved';
+  // A teammate wrote back: whatever it looked like, it was support work.
+  const humanHandled = segment === 'human_only' || segment === 'fin_escalated';
   if (unanswered) {
     score += 1;
     signals.push('nobody replied');
   }
-  // Signs of a real exchange pull the other way.
-  if (input.segment === 'human_only' || input.segment === 'fin_escalated') {
+  if (humanHandled) {
     score -= 3;
     signals.push('a teammate handled it');
   }
-  if (input.messages.length >= 3) {
+  if (f.messages >= 3) {
     score -= 2;
     signals.push('back and forth');
   }
   // A later message that asks us something means a person followed up: mailers never do.
-  if (input.messages.slice(1).some((m) => REQUEST_RE.test(m))) {
+  if (f.laterAsks) {
     score -= 3;
     signals.push('follow-up asks us something');
   }
-  if (first.length < 300) {
+  if (f.firstLen < 300) {
     score -= 2;
     signals.push('short message');
   }
-  const asksUs = REQUEST_RE.test(first.slice(0, 1200));
-  if (asksUs) {
+  if (f.asksUs) {
     score -= 1;
     signals.push('asks us something');
   }
 
-  // A teammate wrote back: whatever it looked like, it was support work.
-  const humanHandled = input.segment === 'human_only' || input.segment === 'fin_escalated';
-  const strongEvidence = footer.length >= 1 || promo.length >= 2 || input.sameBodyContacts >= 2;
+  const strongEvidence = f.footer.length >= 1 || f.promo.length >= 2 || sameBodyContacts >= 2;
   if (score >= BULK_THRESHOLD && strongEvidence && !humanHandled) return { kind: 'bulk_email', score, notificationScore: 0, signals };
 
-  let notificationScore = 0;
-  const notice = hits(`${input.subject ?? ''}\n${text}`, NOTIFICATION);
-  notificationScore += Math.min(4, notice.length * 2);
+  let notificationScore = Math.min(4, f.notice.length * 2);
   if (unanswered) notificationScore += 1;
-  if (input.messages.length === 1) notificationScore += 1;
-  if (asksUs) notificationScore -= 3;
+  if (f.messages === 1) notificationScore += 1;
+  if (f.asksUs) notificationScore -= 3;
   // Notifications are written by systems: they do not say "I", "my" or "we".
-  if ((first.slice(0, 800).match(FIRST_PERSON_RE) ?? []).length >= 2) notificationScore -= 2;
-  if (notice.length >= 1 && notificationScore >= NOTIFICATION_THRESHOLD && !humanHandled) {
-    return { kind: 'notification', score, notificationScore, signals: [...signals, ...notice.map((n) => `notice: ${n}`)] };
+  if (f.firstPerson >= 2) notificationScore -= 2;
+  if (f.notice.length >= 1 && notificationScore >= NOTIFICATION_THRESHOLD && !humanHandled) {
+    return { kind: 'notification', score, notificationScore, signals: [...signals, ...f.notice.map((n) => `notice: ${n}`)] };
   }
   return { kind: 'merchant_request', score, notificationScore, signals };
+}
+
+export function classifyKind(input: KindInput): KindResult {
+  return decideKind(extractKindFeatures(input), input.segment, input.sameBodyContacts);
 }
