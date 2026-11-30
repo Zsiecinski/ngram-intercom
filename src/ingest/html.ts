@@ -25,7 +25,9 @@ export function decodeEntities(text: string): string {
   });
 }
 
-const WS = new RegExp('[ \t\u00a0\u200b]+', 'g');
+// Any whitespace except newline (includes no-break space).
+const WS = /[^\S\n]+/g;
+const ZERO_WIDTH = String.fromCharCode(0x200b);
 
 /** Converts an Intercom HTML body to plain text with one line per block element. */
 export function htmlToText(html: string | null | undefined): string {
@@ -37,7 +39,7 @@ export function htmlToText(html: string | null | undefined): string {
   text = text.replace(/<\/(p|div|li|tr|h[1-6]|blockquote|pre|table|ul|ol)>/gi, '\n');
   text = text.replace(/<(p|div|li|tr|h[1-6]|blockquote|pre)\b[^>]*>/gi, '\n');
   text = text.replace(/<[^>]+>/g, ' ');
-  text = decodeEntities(text);
+  text = decodeEntities(text).split(ZERO_WIDTH).join('');
   return text
     .split('\n')
     .map((line) => line.replace(WS, ' ').trim())
