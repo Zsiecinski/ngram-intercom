@@ -324,6 +324,9 @@ The home page is "This week in support": a short brief, then insight cards ranke
 - Each card has what happened, the numbers, how the requests were handled, why, whether a help
   article covers it, one suggested action and a confidence level. Small numbers are labelled.
 - `INSIGHT_MODE=phrases_only` (default): only phrase strings, topic titles and counts go to the
-  Claude API, for naming.
+  Claude API, for naming. `INSIGHT_MODE=redacted_text`: Claude also reads up to 30 redacted
+  excerpts per insight plus the closest help articles, and writes what merchants are asking, the
+  likely cause, whether an article really answers it, and a concrete next step. Sentences with
+  numbers, quotes or redaction markers are dropped; the numbers on a card always come from counts.
 - Commands: `topics`, `insights`, `pipeline` (both, timed), `backtest`. See
   `docs/BACKTEST.md` and `docs/DECISIONS.md`.

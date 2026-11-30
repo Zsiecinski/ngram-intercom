@@ -30,8 +30,10 @@ Run `npm run typecheck && npm run lint && npm test` before every commit.
 7. Intercom request budget: default 8 req/s, concurrency 4 (`INTERCOM_RPS`, `INTERCOM_CONCURRENCY`).
    Respect `X-RateLimit-Remaining`; on 429 sleep until `X-RateLimit-Reset` plus jitter; exponential
    backoff on 5xx, max 5 attempts, then record as failed.
-8. Merchant message text never leaves the VPS. Only short phrase strings may go to the classifier API,
-   and only after Zach confirms.
+8. What may leave the VPS is set by `INSIGHT_MODE`. `phrases_only`: phrase strings, topic titles and
+   counts only. `redacted_text` (on since 2026-11-30, at Zach's request): also up to 30 redacted
+   excerpts of at most 600 characters per insight, to the Claude API, to write the insight text.
+   Never shop identifiers, contact hashes or unredacted text, in either mode.
 9. Never use em dashes in any file, commit message, or message to Zach.
 10. Never log tokens or message bodies.
 

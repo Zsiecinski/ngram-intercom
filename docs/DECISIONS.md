@@ -338,3 +338,28 @@ Zach said to use my judgement on the topic grouping, so these were decided witho
 - **Nightly order.** sync, kinds, phrase feed, then `pipeline`: topics (embed, place, name,
   flag, themes), insights (articles, detectors, insights, brief). Measured on the VPS with no new
   requests: topics 5 s at 732 MB, insights 39 s at 972 MB. A full re-embed is about 12.5 minutes.
+
+## redacted_text mode (2026-11-30)
+
+Zach asked for Claude-written insight text and for the help articles to be actually read, and
+said the earlier network-capture and name concerns do not worry him. `INSIGHT_MODE=redacted_text`
+is now set on the VPS.
+
+- **What is sent, per insight:** the app name, the working title, the count sentences already on
+  the card, up to 30 excerpts (first merchant message, redacted at ingest, cut to 600 characters,
+  with language and outcome), and the text of up to 3 closest help articles (public content, cut
+  to 3,500 characters each). No shop identifiers, contact hashes or conversation ids.
+- **What comes back:** what merchants are asking (at most 2 sentences), a likely cause (1), an
+  article verdict (answers, partly, does not answer, no article) with one sentence on what is
+  missing, one action from the fixed list, and one concrete next step.
+- **Sentence check:** a sentence is dropped if it contains a digit, a quotation mark, a redaction
+  marker, or is too long. So the model cannot introduce numbers or quote a merchant; every number
+  on a card still comes from the counts. If the main sentence does not survive, the card keeps
+  its template text. On the first real run, 9 insights were written and 0 sentences dropped.
+- **The verdict replaces the similarity guess.** Similarity only picks which 3 articles Claude
+  reads. Rule-based actions stay in two cases that rest on counts: "reach out to the few shops"
+  and "watch" on low confidence.
+- **Scope and cost:** only the newest week is written nightly, at most 15 insights, about 160
+  excerpts in total. Results are cached by the exact payload, so re-scoring the same week sends
+  nothing. Older weeks keep template text unless `insights --write-all` is used.
+- **Model:** `claude-opus-5-5` (config/classifier.json), structured output.

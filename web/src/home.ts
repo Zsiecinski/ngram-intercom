@@ -222,5 +222,5 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     if (phrases.open && phraseBody.childElementCount === 0) void renderPhrases(shell, phraseBody, { week: feed.week, app: feed.app });
   });
   body.append(hidden, phrases);
-  if (feed.computedAt) body.append(h('div', { class: 'muted small', style: 'margin-top:10px' }, `Scored ${ago(feed.computedAt)}. Topics are grouped on this server; in the current mode only phrase strings and counts are sent out for naming.`));
+  if (feed.computedAt) body.append(h('div', { class: 'muted small', style: 'margin-top:10px' }, `Scored ${ago(feed.computedAt)}. Requests are grouped on this server. ${[...feed.insights, ...feed.continuing].some((i) => i.written) ? 'Summaries, causes and help article verdicts are written by Claude from redacted excerpts; the numbers are counted here.' : 'All text is built from counts; only phrase strings go out for naming.'}`));
 }

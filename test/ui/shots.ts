@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { runInsights } from '../../src/insights/build.js';
 import { DEFAULT_INSIGHT_PARAMS, shiftWeek } from '../../src/insights/detect.js';
+import { enrichInsights } from '../../src/insights/write.js';
 import { runMovers } from '../../src/movers/run.js';
 import { DEFAULT_PARAMS } from '../../src/movers/score.js';
 import { buildApp } from '../../src/server/app.js';
@@ -17,6 +18,8 @@ const db = seedDemo();
 runMovers(db, lists, DEFAULT_PARAMS, { week: DEMO_WEEK, apps: ['kiwi', 'evey', 'preorder'], now: DEMO_NOW });
 seedDemoTopics(db);
 for (const week of [shiftWeek(DEMO_WEEK, -1), DEMO_WEEK]) runInsights({ db, week, params: DEFAULT_INSIGHT_PARAMS, model: 'none', now: DEMO_NOW });
+// Stand-in for the model, so the cards show the written text layout.
+await enrichInsights(db, DEMO_WEEK, { model: 'demo', write: async () => ({ asking: 'Merchants report that checkout fails at the payment step, mostly on mobile, after the shopper picks a wallet payment. Several say it started without any change on their side.', cause: 'The failures follow an update to the payment step and only affect wallet payments.', article_verdict: 'no_article' as const, article_index: -1, article_note: 'An article would need to explain what to check when a wallet payment fails.', action: 'report_bug' as const, next_step: 'Reproduce a wallet payment on mobile and send engineering the failing step.' }) }, DEMO_NOW);
 const app = buildApp({ db, intercomAppId: 'demoapp', minDenominator: 20, lists, webDir: 'web/dist', now: () => DEMO_NOW }, [moversRoutes, insightsRoutes(DEFAULT_INSIGHT_PARAMS)]);
 const address = await app.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch();
