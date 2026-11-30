@@ -20,6 +20,7 @@ interface State {
   countBy: string;
   smooth: string;
   stem: boolean;
+  all: boolean;
   apps: string[];
   split: boolean;
   segments: string[];
@@ -48,6 +49,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
     countBy: params.get('countBy') ?? 'conversations',
     smooth: params.get('smooth') ?? '0',
     stem: params.get('stem') === '1',
+    all: params.get('all') === '1',
     apps: list('apps'),
     split: params.get('split') === '1',
     segments: list('segments'),
@@ -67,6 +69,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
       countBy: s.countBy === 'conversations' ? '' : s.countBy,
       smooth: s.smooth === '0' ? '' : s.smooth,
       stem: s.stem,
+      all: s.all,
       apps: s.apps.join(','),
       split: s.split,
       segments: s.segments.join(','),
@@ -79,7 +82,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
     shell.go(urlFor(state));
   };
   const apiQuery = () =>
-    qs({ q: state.q, from: state.from, to: state.to, bucket: state.bucket, metric: state.metric, countBy: state.countBy, smooth: state.smooth === '0' ? '' : state.smooth, stem: state.stem, apps: state.apps.join(','), split: state.split, segments: state.segments.join(','), langs: state.langs.join(',') });
+    qs({ q: state.q, from: state.from, to: state.to, bucket: state.bucket, metric: state.metric, countBy: state.countBy, smooth: state.smooth === '0' ? '' : state.smooth, stem: state.stem, all: state.all, apps: state.apps.join(','), split: state.split, segments: state.segments.join(','), langs: state.langs.join(',') });
 
   // ---- query box ----
   const input = h('input', { type: 'text', value: state.q, placeholder: 'charged twice + double charge + billed twice, refund', 'aria-label': 'Query', 'data-testid': 'query', autocomplete: 'off', spellcheck: false });
@@ -118,6 +121,8 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
   smooth.addEventListener('change', () => update({ smooth: smooth.value }, true));
   const stem = h('input', { type: 'checkbox', checked: state.stem, 'data-testid': 'stem' });
   stem.addEventListener('change', () => update({ stem: stem.checked }));
+  const all = h('input', { type: 'checkbox', checked: state.all, 'data-testid': 'include-other' });
+  all.addEventListener('change', () => update({ all: all.checked }));
   const split = h('input', { type: 'checkbox', checked: state.split, 'data-testid': 'split' });
   split.addEventListener('change', () => update({ split: split.checked }));
   const csv = h('a', { class: 'btn', href: `/api/series${apiQuery()}&format=csv`, download: 'ngram-series.csv', 'data-testid': 'csv' }, 'Download CSV');
@@ -138,6 +143,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
       { class: 'bar' },
       multiSelect('Apps', meta.apps.filter((a) => a.conversations > 0).map((a) => ({ value: a.key, label: a.name })), state.apps, (v) => update({ apps: v })),
       h('label', { class: 'check' }, split, 'Split by app'),
+      h('label', { class: 'check', title: 'Also count marketing email and system notifications that landed in the inbox' }, all, 'Include non-merchant email'),
       multiSelect('Outcome', meta.segments.map((s) => ({ value: s, label: SEGMENT_NAMES[s] ?? s })), state.segments, (v) => update({ segments: v })),
       multiSelect('Language', meta.languages.map((l) => ({ value: l.code, label: `${l.code} (${num(l.n)})` })), state.langs, (v) => update({ langs: v })),
       state.q ? csv : null,
@@ -276,7 +282,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
           h('div', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:baseline' }, h('h2', {}, s.label), close),
           h('div', { class: 'muted small', style: 'margin-bottom:6px' }, `${data.bucket === 'week' ? `Week of ${shortDate(bucketKey)}` : shortDate(bucketKey)}${point ? `: ${num(point.n)} of ${num(point.N)} ${unit}` : ''}`),
           matchList(
-            { q: state.q, series: Math.max(0, querySeries), bucket: state.bucket, bucketKey, from: state.from, to: state.to, apps: state.apps.join(','), app: state.split ? s.app : null, segments: state.segments.join(','), langs: state.langs.join(','), stem: state.stem },
+            { q: state.q, series: Math.max(0, querySeries), bucket: state.bucket, bucketKey, from: state.from, to: state.to, apps: state.apps.join(','), app: state.split ? s.app : null, segments: state.segments.join(','), langs: state.langs.join(','), stem: state.stem, all: state.all },
             appName,
           ),
         ),

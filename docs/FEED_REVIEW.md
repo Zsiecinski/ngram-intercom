@@ -111,7 +111,64 @@ phrase made entirely of stopwords". A phrase that merely starts or ends with one
 German words ("diese", "bitte", "werden") rank because the stopword and filler lists are English
 only and the feed mixes languages.
 
-## 5. What changes
+## 5. Conversations mapped to the Unknown app
+
+1,495 of 21,821 merchant requests (6.9%) have no app. They fall into three patterns:
+
+| Pattern | Conversations | Distinct senders | Notes |
+|---|---|---|---|
+| Email, Brand "Staytuned", no URL, no Fin workflow, no contact app, no shop | 1,177 | 985 | 982 carry the tag `tickets_inbox`. Nobody replied to almost any of them |
+| Chat, Brand "Staytuned", no shop, from one single contact | 301 | 1 | The rest of the internal tester found earlier (its preview-URL conversations are already excluded) |
+| Everything else | 17 | | Includes 2 with Brand "Ultimate Upsell & Cross-Sell" |
+
+Of the 1,495, 1,479 are in segment `no_reply` and 16 were handled by a teammate. No field ties the
+1,177 emails to an app: they are mail sent to the general inbox by senders with no install.
+
+Brand values that the current rules get wrong or miss:
+
+| Brand value | Conversations | Mapped today | Proposed |
+|---|---|---|---|
+| Kiwi Product Variants | 67 | `kiwi` (wrong: the rule matches "kiwi") | new app `kiwi_variants` |
+| Kiwi Return Saver | 18 | `kiwi` (wrong) | new app `kiwi_returns` |
+| Flash Free Gift Upsell | 4 | `flash` | `free_gift` |
+| Ultimate Upsell & Cross-Sell | 2 | `unknown` | new app `ultimate_upsell` |
+
+Proposed rules, to confirm:
+
+1. Brand "Kiwi Product Variants" maps to `kiwi_variants`, and "Kiwi Return Saver" to `kiwi_returns`,
+   both placed before the general "kiwi" rule.
+2. Brand containing "free gift" maps to `free_gift`, placed before the "flash" rule.
+3. Brand "Ultimate Upsell" maps to `ultimate_upsell`.
+4. A contact with no shop and more than 50 conversations is treated as internal testing and its
+   conversations become kind `other`. Today that is one contact with 301 conversations.
+5. Email with no shop, no app signal and no reply from anyone becomes kind `other`
+   ("unattributed inbound email"). That is about 1,170 conversations. They stay searchable behind
+   the toggle. This one changes the weekly totals the most, so it is the one to look at on the
+   review page (the "Unclear" group overlaps with it).
+
+## 6. Language mix per app
+
+Share of merchant requests by the conversation language Intercom assigned:
+
+| App | English | Next languages |
+|---|---|---|
+| Kiwi | 68% | Dutch 14%, Spanish 5%, Portuguese 3%, undetermined 3% |
+| Evey | 86% | German 4%, Spanish 3%, Japanese 1%, French 1% |
+| PreOrder | 91% | Japanese 2%, Spanish 1%, Italian 1% |
+| ADU | 94% | Spanish 2%, Portuguese 1%, German 1% |
+| Wholesale | 93% | Dutch 2% |
+| Bulk Discounts | 90% | Japanese 2%, French 2% |
+| Bundle Builder | 96% | French 3% |
+| Flash | 86% | undetermined 8%, Spanish 4% |
+| Unknown | 79% | German 7%, French 3%, Spanish 3% |
+
+Evey by week shows why "den" and "eine" ranked: German conversations were 2, 1, 2, 3 in the four
+weeks before and 8 in the week of Nov 23, while English fell from 50 to 46. A fourfold jump in one
+language lifts every common word of that language. Per-message detection agrees with the
+conversation language on 64,596 of 72,038 messages over 40 characters (90%); the rest are mostly
+mixed-language threads and short text.
+
+## 7. What changes
 
 1. Conversation kind: only `merchant_request` counts in totals, phrase counts, the feed and outcome
    stats. Other kinds stay searchable behind a toggle.

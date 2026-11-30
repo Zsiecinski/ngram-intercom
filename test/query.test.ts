@@ -188,6 +188,19 @@ describe('aggregation on a synthetic database', () => {
     expect(paged.total).toBe(4);
     expect(paged.rows).toHaveLength(1);
   });
+  it('bulk email is left out of numerator and denominator unless asked for', () => {
+    const local = seed();
+    const newsletter = ['BLACK FRIDAY: 40% off sitewide, shop now before the sale ends. Free shipping, no code needed.', 'You are receiving this email because you signed up. Unsubscribe or manage your preferences.', 'A refund is never needed with us. [URL:a.example.com] [URL:a.example.com] [URL:a.example.com] [URL:a.example.com]'].join('\n');
+    for (let i = 0; i < 3; i++) upsertConversation(local, processConversation(conv({ id: `bulk${i}`, at: W1, sourceType: 'email', sourceBody: newsletter, contactId: `brand${i}`, externalId: null, url: null }), null, ctx()));
+    expect(local.prepare("SELECT COUNT(*) n FROM conversations WHERE kind = 'bulk_email'").get()).toEqual({ n: 3 });
+    const off = runSeries(local, p('refund'), opts(), []).series[0]!.points[0]!;
+    expect([off.n, off.N]).toEqual([2, 10]);
+    const on = runSeries(local, p('refund'), opts({ includeOther: true }), []).series[0]!.points[0]!;
+    expect([on.n, on.N]).toEqual([5, 13]);
+    const expr = (p('refund').series[0] as { expr: Parameters<typeof listMatches>[1] }).expr;
+    expect(listMatches(local, expr, opts(), null, '2026-10-05', 1, 25).total).toBe(2);
+    expect(listMatches(local, expr, opts({ includeOther: true }), null, '2026-10-05', 1, 25).total).toBe(5);
+  });
   it('agrees with a direct SQL check', () => {
     const direct = db
       .prepare(

@@ -38,7 +38,10 @@ export function recleanMessages(db: Db): { scanned: number; changed: number; rem
 }
 
 /** The corpus: conversations that count toward totals, charts and the feed. */
-export const CORPUS = `deleted = 0 AND excluded IS NULL AND merchant_msg_count > 0 AND week IS NOT NULL`;
+/** Every stored conversation with merchant text, whatever its kind (bulk email, notifications too). */
+export const CORPUS_ANY = `deleted = 0 AND excluded IS NULL AND merchant_msg_count > 0 AND week IS NOT NULL`;
+/** Only a merchant writing to us counts in totals, phrase counts, the feed and outcome stats. */
+export const CORPUS = `${CORPUS_ANY} AND kind = 'merchant_request'`;
 
 export const ALL = '*';
 

@@ -1,5 +1,5 @@
 import { type Db, restoreMarkers } from '../db/schema.js';
-import { CORPUS } from '../ingest/aggregate.js';
+import { CORPUS, CORPUS_ANY } from '../ingest/aggregate.js';
 import { dayOf, weekOf } from '../ingest/pipeline.js';
 import type { ParsedQuery, Series, TermExpr } from './parser.js';
 
@@ -18,6 +18,8 @@ export interface Filters {
   languages: string[];
   /** Use the stemmed index (word forms). */
   stem: boolean;
+  /** Also count bulk email and notifications. Off by default. */
+  includeOther?: boolean;
 }
 
 export interface SeriesOptions extends Filters {
@@ -131,7 +133,7 @@ function inList(column: string, values: string[]): Where {
 /** The conversation filter shared by numerators, denominators, stats and match lists. */
 function baseWhere(f: Filters, app: string | null): Where {
   const key = BUCKET_SQL[f.bucket];
-  let sql = `${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week)\b/g, 'c.$1')} AND ${key} >= ? AND ${key} <= ?`;
+  let sql = `${(f.includeOther ? CORPUS_ANY : CORPUS).replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND ${key} >= ? AND ${key} <= ?`;
   const params: unknown[] = [bucketOf(f.from, f.bucket), bucketOf(f.to, f.bucket)];
   const add = (w: Where) => {
     sql += w.sql;

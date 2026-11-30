@@ -14,6 +14,7 @@ export interface MatchQuery {
   segments?: string;
   langs?: string;
   stem?: boolean;
+  all?: boolean;
 }
 
 /** A paginated list of the conversations behind one point, with snippets and Intercom links. */

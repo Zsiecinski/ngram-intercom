@@ -125,6 +125,7 @@ export class Context {
       segments,
       languages,
       stem: flag(q.stem),
+      includeOther: flag(q.all),
     };
   }
 
