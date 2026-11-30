@@ -32,8 +32,10 @@ Run `npm run typecheck && npm run lint && npm test` before every commit.
    backoff on 5xx, max 5 attempts, then record as failed.
 8. What may leave the VPS is set by `INSIGHT_MODE`. `phrases_only`: phrase strings, topic titles and
    counts only. `redacted_text` (on since 2026-11-30, at Zach's request): also up to 30 redacted
-   excerpts of at most 600 characters per insight, to the Claude API, to write the insight text.
-   Never shop identifiers, contact hashes or unredacted text, in either mode.
+   excerpts of at most 600 characters per insight, to the Claude API, to write the insight text,
+   plus up to 6 Fin and agent replies and 5 comments left with low ratings.
+   Never shop identifiers, contact hashes or unredacted text, in either mode: everything sent
+   passes through `forModel` in src/insights/write.ts.
 9. Never use em dashes in any file, commit message, or message to Zach.
 10. Never log tokens or message bodies.
 

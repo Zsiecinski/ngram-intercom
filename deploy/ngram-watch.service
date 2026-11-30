@@ -11,7 +11,8 @@ WorkingDirectory=/opt/ngram-intercom
 EnvironmentFile=/etc/ngram-intercom/ngram.env
 Environment=NODE_ENV=production
 Environment=HOME=/var/lib/ngram-intercom
-ExecStart=/usr/bin/node dist/cli.js watch
+# Skips this hour (exit 0) when the nightly job holds the lock.
+ExecStart=/usr/bin/flock -n -E 0 /var/lib/ngram-intercom/job.lock /usr/bin/node dist/cli.js watch
 TimeoutStartSec=30min
 
 UMask=0027

@@ -15,6 +15,8 @@ export const MAX_EXCERPTS = 30;
 export const MAX_EXCERPT_CHARS = 600;
 export const MAX_ARTICLE_CHARS = 3500;
 export const MAX_RESOLUTIONS = 6;
+/** Part of every cache key. Raise it whenever a prompt or an output check changes. */
+export const PROMPT_VERSION = 3;
 
 export const VERDICTS = ['answers', 'partly', 'does_not_answer', 'no_article'] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -114,6 +116,12 @@ function rawWritePayload(input: WriteInput): string {
   return `App: ${input.app}\nWorking title: ${input.title}\nKind of change: ${input.tag}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nAllowed actions:\n${actions}\n\nExcerpts:\n${excerpts}\n\nResolutions (what Fin answered, then what an agent answered):\n${resolutions}${remarks}\n\nHelp articles:\n${articles}`;
 }
 
+/** The start of any redaction marker, closed or not. */
+const MARKER_START_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|SHOP|NUMBER|URL)\b/i;
+/** Numbers written as words are numbers too. */
+const NUMBER_WORD_RE = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|hundreds?|thousands?)\b/i;
+/** Single-quoted spans, opening curly quotes, guillemets and backticks: ways to quote a merchant. */
+const QUOTED_RE = /[\u2018\u00ab\u00bb`]|(?:^|\s)'[^']{3,}'/;
 const MARKER_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|SHOP|NUMBER|URL(?::[^\]]*)?)\]/;
 
 /**
@@ -124,13 +132,15 @@ const MARKER_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|SHOP|NUMBER|URL(?::[^\]]*)?)\]/;
 export function checkSentences(text: string, maxSentences = 2): { text: string; dropped: number } {
   const clean = text.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\s+/g, ' ').trim();
   if (!clean) return { text: '', dropped: 0 };
+  // A marker is tested on the whole text: splitting into sentences can cut one in half.
+  if (MARKER_START_RE.test(clean)) return { text: '', dropped: 1 };
   const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
   const kept: string[] = [];
   let dropped = 0;
   for (const raw of sentences) {
     const s = raw.trim();
     if (!s) continue;
-    if (/\d/.test(s) || MARKER_RE.test(s) || /["\u201c\u201d]/.test(s) || s.length > 320 || kept.length >= maxSentences) {
+    if (/\d/.test(s) || NUMBER_WORD_RE.test(s) || QUOTED_RE.test(s) || MARKER_RE.test(s) || /["\u201c\u201d]/.test(s) || s.length > 320 || kept.length >= maxSentences) {
       dropped += 1;
       continue;
     }
@@ -165,7 +175,7 @@ export function finish(raw: z.infer<typeof Output>, input: WriteInput, model: st
   // A draft is kept only when it is clean: no redaction markers, a real title, some substance.
   const body = (raw.draft_body ?? '').replace(/[\u2014\u2013]/g, ', ').trim().slice(0, 3000);
   const title = (raw.draft_title ?? '').replace(/[\u2014\u2013]/g, ', ').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const draft = input.resolutions.length > 0 && title.length >= 8 && body.length >= 120 && !MARKER_RE.test(body) && !MARKER_RE.test(title) ? { title, body } : null;
+  const draft = input.resolutions.length > 0 && title.length >= 8 && body.length >= 120 && !MARKER_START_RE.test(body) && !MARKER_START_RE.test(title) ? { title, body } : null;
   const article = input.articles[raw.article_index];
   const verdict: Verdict = input.articles.length === 0 ? 'no_article' : !article && raw.article_verdict !== 'no_article' ? 'does_not_answer' : raw.article_verdict;
   return {
@@ -237,7 +247,7 @@ export async function enrichInsights(db: Db, week: string, opts: { write: WriteF
     }
     const input: WriteInput = { app: appNames.get(row.app_key) ?? row.app_key, title: row.title, tag: d.tag, facts: [d.what, d.handling.text, ...d.why], excerpts, articles, resolutions, remarks };
     const payload = writePayload(input);
-    const key = createHash('sha256').update(`${opts.model}\n${payload}`).digest('hex');
+    const key = createHash('sha256').update(`v${PROMPT_VERSION}\n${opts.model}\n${payload}`).digest('hex');
     let written: Written | null = null;
     const hit = cacheGet.get(key) as { data_json: string } | undefined;
     if (hit) {
@@ -312,7 +322,7 @@ export function checkBullets(bullets: string[], source: string): { bullets: stri
   let dropped = 0;
   for (const raw of bullets) {
     const b = raw.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/^[-*\s]+/, '').replace(/\s+/g, ' ').trim();
-    if (!b || b.length > 320 || MARKER_RE.test(b) || numbers(b).some((n) => !allowed.has(n))) {
+    if (!b || b.length > 320 || MARKER_START_RE.test(b) || numbers(b).some((n) => !allowed.has(n))) {
       dropped += 1;
       continue;
     }
@@ -352,7 +362,7 @@ export async function enrichBriefs(db: Db, week: string, opts: { write: BriefFn;
       }),
     };
     const payload = briefPayload(input);
-    const key = createHash('sha256').update(`brief\n${opts.model}\n${payload}`).digest('hex');
+    const key = createHash('sha256').update(`brief v${PROMPT_VERSION}\n${opts.model}\n${payload}`).digest('hex');
     let bullets: string[] | null = null;
     const hit = cacheGet.get(key) as { data_json: string } | undefined;
     if (hit) {
@@ -362,7 +372,8 @@ export async function enrichBriefs(db: Db, week: string, opts: { write: BriefFn;
       try {
         const raw = await opts.write(input, opts.model);
         if (raw) {
-          const checked = checkBullets(raw, payload);
+          // Numbers may only come from the counted facts, not from list numbering or titles.
+          const checked = checkBullets(raw, [...input.facts, ...input.insights.map((x) => x.what)].join('\n'));
           result.bulletsDropped += checked.dropped;
           if (checked.bullets.length >= 3) bullets = checked.bullets;
         }
@@ -423,7 +434,8 @@ export const claudeAsk: AskFn = async (input, model) => {
 /** The answer with any sentence removed whose numbers are not in the facts. */
 export function checkAnswer(answer: string, input: AskInput): string {
   const sentences = answer.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
-  return checkBullets(sentences, askPayload({ ...input, excerpts: [] })).bullets.join(' ');
+  if (MARKER_START_RE.test(answer)) return '';
+  return checkBullets(sentences, input.facts.join('\n')).bullets.join(' ');
 }
 
 export const OUTCOME_NAMES = OUTCOMES;

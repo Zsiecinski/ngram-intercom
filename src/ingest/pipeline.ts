@@ -308,6 +308,8 @@ export function processConversation(
     auto_dropped: dropped.autoReplies,
   };
   // Replies from Fin and from agents: the answer Fin gave and the one that resolved it.
+  // Agents sign their replies. Their names are removed like a merchant's.
+  const replyNames = buildNamePatterns([contact?.name, ...extracted.messages.map((m) => m.authorName), ...(conv.conversation_parts?.conversation_parts ?? []).filter((x) => isHumanAdmin(x.author)).map((x) => x.author?.name)]);
   const replies: ReplyRow[] = [];
   let firstReplyAt: number | null = null;
   let humanReplyAt: number | null = null;
@@ -322,7 +324,7 @@ export function processConversation(
         if (author === 'admin') humanReplyAt ??= at;
       }
       if (replies.length >= MAX_REPLIES) continue;
-      const text = redact(stripQuotedReplies(bodyToText(part.body)), names).slice(0, MAX_REPLY_CHARS).trim();
+      const text = redact(stripQuotedReplies(bodyToText(part.body)), replyNames).slice(0, MAX_REPLY_CHARS).trim();
       if (!/[\p{L}\p{N}]/u.test(text)) continue;
       replies.push({ id: String(part.id), conversation_id: String(conv.id), created_at: at, seq: replies.length, author, text });
     }

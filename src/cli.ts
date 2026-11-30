@@ -366,7 +366,16 @@ async function main(argv: string[]): Promise<number> {
     deps.db.close();
     // The nightly timer passes --then-movers: the feed is scored even when a few conversations failed.
     if (opts['then-movers'] === 'true' && !report.interrupted) {
-      console.log(JSON.stringify(await moversCommand(opts), null, 2));
+      try {
+        console.log(JSON.stringify(await moversCommand(opts), null, 2));
+      } catch (err) {
+        console.error(`phrase feed failed: ${err instanceof Error ? err.message.slice(0, 200) : 'unknown error'}`);
+        try {
+          await notifyCommand({ failure: 'true', unit: 'ngram-sync.service (phrase feed step)' });
+        } catch {
+          /* recorded in sync_runs by the feed job itself */
+        }
+      }
       console.log(JSON.stringify(await pipelineCommand(opts), null, 2));
     }
     return report.interrupted ? 3 : (report.failedConversations as unknown[]).length > 0 ? 1 : 0;
@@ -486,15 +495,18 @@ async function main(argv: string[]): Promise<number> {
     deps.db.close();
     const topics = await topicsCommand({ ...opts, 'no-name': 'true' });
     const config = loadConfig(process.env, { requireSecrets: false });
-    const { findSpikes, newSpikes, spikeMail } = await import('./watch.js');
+    const { findSpikes, markSent, spikeMail, unsentSpikes } = await import('./watch.js');
     const { mailConfig, sendMail } = await import('./notify.js');
     const db = openDb(dbPath(config.dataDir));
     try {
       const now = Math.floor(Date.now() / 1000);
       const spikes = findSpikes(db, now);
       const mail = mailConfig();
-      const fresh = opts['dry-run'] === 'true' ? [] : newSpikes(db, spikes, now);
-      if (fresh.length > 0 && mail) await sendMail(mail, spikeMail(fresh, mail));
+      const fresh = opts['dry-run'] === 'true' || !mail ? [] : unsentSpikes(db, spikes, now);
+      if (fresh.length > 0 && mail) {
+        await sendMail(mail, spikeMail(fresh, mail));
+        markSent(db, fresh, now);
+      }
       console.log(JSON.stringify({ changed: (sync as { changed?: number }).changed ?? null, embedded: topics.embedded, spikes: spikes.map((s) => ({ key: s.key, n: s.n, usual: s.usual, shops: s.shops })), mailed: fresh.length }));
     } finally {
       db.close();

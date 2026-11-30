@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToHtml } from '../src/server/insights-routes.js';
-import { findSpikes, newSpikes, spikeMail, WATCH_PARAMS } from '../src/watch.js';
+import { findSpikes, markSent, spikeMail, unsentSpikes, WATCH_PARAMS } from '../src/watch.js';
 import { DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
 
 describe('hourly watch', () => {
@@ -16,9 +16,12 @@ describe('hourly watch', () => {
     const app = spikes.find((s) => s.key === 'app:kiwi')!;
     expect(app.n).toBeGreaterThanOrEqual(30);
     expect(app.usual).toBeLessThan(10);
-    expect(newSpikes(db, spikes, now).length).toBe(spikes.length);
-    expect(newSpikes(db, spikes, now + 3600)).toEqual([]);
-    expect(newSpikes(db, spikes, now + 13 * 3600).length).toBe(spikes.length);
+    // Not marked until the mail went out: a failed send is retried the next hour.
+    expect(unsentSpikes(db, spikes, now).length).toBe(spikes.length);
+    expect(unsentSpikes(db, spikes, now + 3600).length).toBe(spikes.length);
+    markSent(db, spikes, now);
+    expect(unsentSpikes(db, spikes, now + 3600)).toEqual([]);
+    expect(unsentSpikes(db, spikes, now + 13 * 3600).length).toBe(spikes.length);
     const mail = spikeMail([app], { to: 'a@example.com', from: 'b@example.com', smtpUrl: '', publicUrl: 'https://x.example' });
     expect(mail.subject).toContain('spike in');
     expect(mail.text).toContain('in the last 3 hours');

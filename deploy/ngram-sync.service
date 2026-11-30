@@ -13,7 +13,8 @@ EnvironmentFile=/etc/ngram-intercom/ngram.env
 Environment=NODE_ENV=production
 Environment=HOME=/var/lib/ngram-intercom
 # Exit code: 0 ok, 1 when any conversation failed, 3 when stopped. A failure is also a sync_runs row.
-ExecStart=/usr/bin/node dist/cli.js sync:incremental --then-movers
+# One job at a time on the database: waits for a running hourly watch to finish.
+ExecStart=/usr/bin/flock /var/lib/ngram-intercom/job.lock /usr/bin/node dist/cli.js sync:incremental --then-movers
 TimeoutStartSec=3h
 
 UMask=0027

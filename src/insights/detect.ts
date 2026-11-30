@@ -135,12 +135,14 @@ export interface Measure {
   /** Median seconds until a person first replied, over the requests a person replied to. */
   replyMedian: number | null;
   replied: number;
+  /** Requests that belong to a theme. Repeat contact is only defined for these. */
+  themed: number;
 }
 
 export function measure(convs: Conv[], repeatIds: ReadonlySet<string> = new Set()): Measure {
   const shops = new Map<string, number>();
   const langs = new Map<string, number>();
-  const m: Measure = { n: convs.length, shops: 0, topShop: 0, fin: 0, escalated: 0, finResolved: 0, humanOnly: 0, noReply: 0, rated: 0, ratingSum: 0, bad: 0, repeats: 0, langs: [], paid: 0, plans: [], replyMedian: null, replied: 0 };
+  const m: Measure = { n: convs.length, shops: 0, topShop: 0, fin: 0, escalated: 0, finResolved: 0, humanOnly: 0, noReply: 0, rated: 0, ratingSum: 0, bad: 0, repeats: 0, langs: [], paid: 0, plans: [], replyMedian: null, replied: 0, themed: 0 };
   const plans = new Map<string, number>();
   const waits: number[] = [];
   for (const c of convs) {
@@ -158,6 +160,7 @@ export function measure(convs: Conv[], repeatIds: ReadonlySet<string> = new Set(
       if (c.rating <= 2) m.bad += 1;
     }
     if (repeatIds.has(c.id)) m.repeats += 1;
+    if (c.theme !== null) m.themed += 1;
     if (c.plan && !/free/i.test(c.plan)) {
       m.paid += 1;
       // "[Test the Waters] 1.2% fee ..." is the plan "Test the Waters".
@@ -224,6 +227,8 @@ export interface Candidate {
   numbers: GroupNumbers;
   weekIds: string[];
   windowIds: string[];
+  /** For a "new" signal: this week's requests and shops in the newly seen topics only. */
+  fresh?: { n: number; shops: number };
   /** Topics inside the group over the handling window, largest first. */
   topics: Array<{ id: number; n: number; nWeek: number }>;
 }
@@ -278,8 +283,9 @@ function handlingSignals(window: Measure, base: GroupNumbers['appBase'], weekN: 
   }
   const baseRep = rate(base.repeats, base.themed);
   if (window.repeats >= p.repeat.min) {
-    const r = rate(window.repeats, window.n);
-    if (r >= baseRep * p.repeat.minRatio && r - baseRep >= p.repeat.minDelta) out.push({ kind: 'repeat_contact', excess: (window.repeats - window.n * baseRep) / weeks, p: binomialUpperTail(window.repeats, window.n, baseRep) });
+    // Like for like: repeats and the baseline are both counted over themed requests.
+    const r = rate(window.repeats, window.themed);
+    if (r >= baseRep * p.repeat.minRatio && r - baseRep >= p.repeat.minDelta) out.push({ kind: 'repeat_contact', excess: (window.repeats - window.themed * baseRep) / weeks, p: binomialUpperTail(window.repeats, window.themed, baseRep) });
   }
   return out;
 }
@@ -363,10 +369,11 @@ export function detect(convs: Conv[], week: string, p: InsightParams, topicFirst
       const freshTopics = topics.filter((t) => (topicFirstWeek.get(t.id) ?? '0000') >= cutoff);
       const freshConvs = inWindow.filter((c) => c.week >= cutoff && freshTopics.some((t) => t.id === c.topic));
       const fresh = measure(freshConvs);
+      const freshWeek = measure(freshConvs.filter((c) => c.week === week));
       const isNew = fresh.n >= p.fresh.minConvs && fresh.shops >= p.fresh.minShops && freshConvs.some((c) => c.week === week);
       if (isNew) signals.push({ kind: 'new', excess: fresh.n / p.fresh.maxAgeWeeks, p: null });
 
-      if (!isNew && appBaseTotal >= 30) {
+      if (appBaseTotal >= 30) {
         const up = poissonUpperTail(n, Math.max(expected, 0.05));
         if (n >= p.rising.minConvs && n >= p.rising.minLift * expected && up <= p.rising.p) signals.push({ kind: 'rising', excess: n - expected, p: up });
         const down = poissonLowerTail(n, expected);
@@ -374,7 +381,7 @@ export function detect(convs: Conv[], week: string, p: InsightParams, topicFirst
       }
       signals.push(...handlingSignals(numbers.window, appBase, n, p));
       if (signals.length === 0) continue;
-      out.push({ key: `theme:${theme}`, app, level: 'theme', theme, lang: null, signals, numbers, weekIds: inWeek.map((c) => c.id), windowIds: inWindow.map((c) => c.id), topics });
+      out.push({ key: `theme:${theme}`, app, level: 'theme', theme, lang: null, signals, fresh: isNew ? { n: freshWeek.n, shops: freshWeek.shops } : undefined, numbers, weekIds: inWeek.map((c) => c.id), windowIds: inWindow.map((c) => c.id), topics });
     }
   }
   return out;
@@ -385,6 +392,9 @@ export const HANDLING_KINDS: ReadonlySet<SignalKind> = new Set(['fin_escalation'
 /** The signal an insight is filed under: the one that stands for the most requests. */
 export function primarySignal(c: Candidate): Signal {
   if (c.level === 'language') return c.signals.find((s) => s.kind === 'language_shift')!;
+  // When most of this week's requests are in a newly seen topic, "new" says more than "rising".
+  const fresh = c.signals.find((s) => s.kind === 'new');
+  if (fresh && c.fresh && c.fresh.n >= 0.6 * c.numbers.week.n) return fresh;
   return [...c.signals].sort((a, b) => b.excess - a.excess)[0]!;
 }
 

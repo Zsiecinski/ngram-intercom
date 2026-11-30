@@ -181,6 +181,10 @@ describe('model-written insight text', () => {
     expect(checkSentences('Merchants cannot see the chart on mobile. About 40 of them wrote in. It started after a theme update.', 2)).toEqual({ text: 'Merchants cannot see the chart on mobile. It started after a theme update.', dropped: 1 });
     expect(checkSentences('They wrote to [EMAIL] about it.').text).toBe('');
     expect(checkSentences('One said "it is gone".').text).toBe('');
+    expect(checkSentences('Merchants on [URL:acme.myshopify.com] cannot load the chart.').text).toBe('');
+    expect(checkSentences("They say 'the widget is blank' after installing.").text).toBe('');
+    expect(checkSentences('It happened after twelve installs.').text).toBe('');
+    expect(checkSentences("Merchants don't see the chart.").text).toBe("Merchants don't see the chart.");
     expect(checkSentences('The chart vanishes ' + String.fromCharCode(0x2014) + ' only on mobile').text).toBe('The chart vanishes, only on mobile.');
   });
 

@@ -83,6 +83,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       return key;
     };
 
+    const savedDraft = db.prepare("SELECT article_id AS id, url FROM insight_drafts WHERE week = ? AND key = ? AND status = 'saved'");
     const present = (r: Row, feedback: Map<string, { useful: number; reason: string | null }>) => {
       const d = JSON.parse(r.data_json) as InsightData;
       const handlingLed = d.kind === 'fin_escalation' || d.kind === 'low_csat' || d.kind === 'repeat_contact';
@@ -109,7 +110,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         },
         series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,
         theme: d.theme, lang: d.lang, level: d.level, topics: d.topics.slice(0, 5), examples,
-        written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url, finGap: d.written.finGap ?? '', draft: d.written.draft ?? null, draftArticle: d.written.draftArticle ?? null } : null,
+        written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url, finGap: d.written.finGap ?? '', draft: d.written.draft ?? null, draftArticle: (savedDraft.get(r.week, r.key) as { id: string; url: string | null } | undefined) ?? null } : null,
         canSaveDraft: !!ctx.deps.createDraftArticle,
         feedback: fb ? { useful: fb.useful === 1, reason: fb.reason } : null,
       };
@@ -153,11 +154,20 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       if (!row) throw new HttpError(404, 'Insight not found');
       const d = JSON.parse(row.data_json) as InsightData;
       if (!d.written?.draft) throw new HttpError(400, 'This insight has no draft');
-      if (d.written.draftArticle) return { article: d.written.draftArticle, existing: true };
-      // Always a new, unpublished article. Published content is never touched.
-      const article = await ctx.deps.createDraftArticle(d.written.draft.title, markdownToHtml(d.written.draft.body));
-      d.written.draftArticle = article;
-      db.prepare('UPDATE insights SET data_json = ? WHERE id = ?').run(JSON.stringify(d), row.id);
+      const saved = db.prepare('SELECT status, article_id AS id, url FROM insight_drafts WHERE week = ? AND key = ?').get(week, key) as { status: string; id: string | null; url: string | null } | undefined;
+      if (saved?.status === 'saved') return { article: { id: saved.id, url: saved.url }, existing: true };
+      if (saved) throw new HttpError(409, 'This draft is already being saved');
+      // The pending row is written before the call, so a second click cannot create a second article.
+      db.prepare("INSERT INTO insight_drafts (week, key, status, created_at) VALUES (?, ?, 'pending', ?)").run(week, key, ctx.now());
+      let article: { id: string; url: string | null };
+      try {
+        // Always a new, unpublished article. Published content is never touched.
+        article = await ctx.deps.createDraftArticle(d.written.draft.title, markdownToHtml(d.written.draft.body));
+      } catch {
+        db.prepare("DELETE FROM insight_drafts WHERE week = ? AND key = ? AND status = 'pending'").run(week, key);
+        throw new HttpError(502, 'Intercom did not accept the draft');
+      }
+      db.prepare("UPDATE insight_drafts SET status = 'saved', article_id = ?, url = ? WHERE week = ? AND key = ?").run(article.id, article.url, week, key);
       return { article, existing: false };
     });
 

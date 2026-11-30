@@ -97,22 +97,37 @@ function loadTopics(db: Db, where: string): Array<Item & { app: string }> {
   }));
 }
 
+/**
+ * Theme ids are never reused. Feedback, handled marks and alert history are keyed by theme id,
+ * so a deleted theme's id must not come back as a different theme. `step` 0 only records the
+ * highest id seen so far.
+ */
+export function nextThemeId(db: Db, step = 1): number {
+  const stored = db.prepare("SELECT value FROM sync_state WHERE key = 'theme_seq'").get() as { value: string } | undefined;
+  const max = (db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM themes').get() as { m: number }).m;
+  const id = Math.max(stored ? Number(JSON.parse(stored.value)) : 0, max) + step;
+  db.prepare("INSERT INTO sync_state (key, value, updated_at) VALUES ('theme_seq', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(JSON.stringify(id), Math.floor(Date.now() / 1000));
+  return id;
+}
+
 /** Rebuilds every theme from the current topics. Theme ids change: use for a first fit or a reset. */
 export function fitThemes(db: Db, now: number, p: ThemeParams = THEME_PARAMS): { themes: number; topics: number; byApp: Record<string, number> } {
   const all = loadTopics(db, '1 = 1');
   const byApp: Record<string, number> = {};
   let themes = 0;
   db.transaction(() => {
+    nextThemeId(db, 0);
     db.prepare('DELETE FROM themes').run();
     db.prepare('UPDATE topics SET theme_id = NULL').run();
-    const insert = db.prepare('INSERT INTO themes (app_key, centroid, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    const insert = db.prepare('INSERT INTO themes (id, app_key, centroid, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
     const set = db.prepare('UPDATE topics SET theme_id = ? WHERE id = ?');
     for (const app of [...new Set(all.map((t) => t.app))]) {
       const items = all.filter((t) => t.app === app);
       const groups = groupTopics(items, p);
       for (const ids of groups) {
         const members = items.filter((t) => ids.includes(t.id));
-        const id = Number(insert.run(app, f32ToBuffer(centre(members)), now, now).lastInsertRowid);
+        const id = nextThemeId(db);
+        insert.run(id, app, f32ToBuffer(centre(members)), now, now);
         for (const t of members) set.run(id, t.id);
       }
       byApp[app] = groups.length;
@@ -141,7 +156,8 @@ export function assignThemes(db: Db, now: number, p: ThemeParams = THEME_PARAMS)
         set.run(best.id, t.id);
         assigned += 1;
       } else {
-        const id = Number(db.prepare('INSERT INTO themes (app_key, centroid, created_at, updated_at) VALUES (?, ?, ?, ?)').run(t.app, f32ToBuffer(t.centroid), now, now).lastInsertRowid);
+        const id = nextThemeId(db);
+        db.prepare('INSERT INTO themes (id, app_key, centroid, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, t.app, f32ToBuffer(t.centroid), now, now);
         set.run(id, t.id);
         themes.push({ id, app: t.app, centroid: t.centroid });
         created += 1;
@@ -228,7 +244,7 @@ export function noiseLine(title: string, phrasesJson: string): string {
 
 /** Flags topics by what they are. Only topics labelled filler (or unlabelled) can be anything but a request. */
 export async function flagNoise(db: Db, opts: { classify?: NoiseFn; model: string; redo?: boolean; logger?: Logger }, now: number): Promise<{ flagged: Record<string, number>; sent: number }> {
-  const rows = db.prepare(`SELECT id, title, label, phrases_json FROM topics WHERE status != 'retired' AND title IS NOT NULL ${opts.redo ? '' : 'AND noise IS NULL'}`).all() as Array<{ id: number; title: string; label: string | null; phrases_json: string }>;
+  const rows = db.prepare(`SELECT id, title, label, phrases_json FROM topics WHERE status != 'retired' AND title IS NOT NULL ${opts.redo ? '' : opts.classify ? "AND (noise IS NULL OR noise_source = 'title')" : 'AND noise IS NULL'}`).all() as Array<{ id: number; title: string; label: string | null; phrases_json: string }>;
   const save = db.prepare('UPDATE topics SET noise = ?, noise_source = ?, updated_at = ? WHERE id = ?');
   const unsure = rows.filter((r) => r.label === 'filler' || r.label === null);
   db.transaction(() => {

@@ -183,7 +183,8 @@ export class ArticleIndex {
   check(app: string, requestVectors: Vec[]): GapResult {
     const articles = this.byApp.get(app) ?? [];
     const locales = [...new Set(articles.map((x) => x.locale).filter((l): l is string => !!l))].sort();
-    if (articles.length === 0 || requestVectors.length === 0) return { status: 'unchecked', articles: [], locales, checked: articles.length, coverage: 0, requests: requestVectors.length };
+    // With one or two articles, removing their mean leaves nothing to compare against.
+    if (articles.length < 3 || requestVectors.length === 0) return { status: 'unchecked', articles: [], locales, checked: articles.length, coverage: 0, requests: requestVectors.length };
     const appMean = this.requestMean.get(app);
     const votes = new Map<number, { n: number; sum: number }>();
     let near = 0;

@@ -55,7 +55,9 @@ export function briefMail(db: Db, week: string, config: MailConfig): Mail | null
   const brief = JSON.parse(row.data_json) as Brief;
   const bullets = brief.written ?? brief.bullets;
   const names = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
-  const handled = new Set((db.prepare('SELECT key FROM insight_handled').all() as Array<{ key: string }>).map((r) => r.key));
+  // The same 12 weeks as on the page.
+  const since = new Date(Date.parse(`${week}T00:00:00Z`) - 12 * 7 * 86400_000).toISOString().slice(0, 10);
+  const handled = new Set((db.prepare('SELECT key FROM insight_handled WHERE week >= ?').all(since) as Array<{ key: string }>).map((r) => r.key));
   const insights = (db.prepare("SELECT app_key, key, title, shops, data_json FROM insights WHERE week = ? AND status = 'shown' AND shops >= 5 ORDER BY impact DESC LIMIT 12").all(week) as Array<{ app_key: string; key: string; title: string; shops: number; data_json: string }>)
     .filter((r) => !handled.has(r.key))
     .map((r) => ({ r, d: JSON.parse(r.data_json) as InsightData }))

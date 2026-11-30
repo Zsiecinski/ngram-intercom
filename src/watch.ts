@@ -69,13 +69,16 @@ export function findSpikes(db: Db, now: number, p: WatchParams = WATCH_PARAMS): 
   return out;
 }
 
-/** Spikes that were not already mailed within the quiet period. Marks them as sent. */
-export function newSpikes(db: Db, spikes: Spike[], now: number, p: WatchParams = WATCH_PARAMS): Spike[] {
+/** Spikes that were not already mailed within the quiet period. */
+export function unsentSpikes(db: Db, spikes: Spike[], now: number, p: WatchParams = WATCH_PARAMS): Spike[] {
   const recent = db.prepare('SELECT 1 FROM alerts_sent WHERE key = ? AND sent_at > ?');
+  return spikes.filter((s) => !recent.get(s.key, now - p.quietHours * 3600));
+}
+
+/** Call only after the mail really went out, so a failed send is retried the next hour. */
+export function markSent(db: Db, spikes: Spike[], now: number): void {
   const mark = db.prepare('INSERT OR IGNORE INTO alerts_sent (key, sent_at, detail) VALUES (?, ?, ?)');
-  const fresh = spikes.filter((s) => !recent.get(s.key, now - p.quietHours * 3600));
-  for (const s of fresh) mark.run(s.key, now, `${s.n} in ${s.hours}h, usual ${s.usual}`);
-  return fresh;
+  for (const s of spikes) mark.run(s.key, now, `${s.n} in ${s.hours}h, usual ${s.usual}`);
 }
 
 export function spikeMail(spikes: Spike[], config: MailConfig): Mail {

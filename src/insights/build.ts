@@ -169,7 +169,7 @@ function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightP
     case 'rising':
       return `${plural(week.n, 'request')} from ${plural(week.shops, 'shop')} this week. The ${p.baselineWeeks} weeks before point to about ${one(expected)}.`;
     case 'new':
-      return `A topic first seen in the last ${p.fresh.maxAgeWeeks} weeks: ${plural(week.n, 'request')} from ${plural(week.shops, 'shop')} this week.`;
+      return `A topic first seen in the last ${p.fresh.maxAgeWeeks} weeks: ${plural(c.fresh?.n ?? week.n, 'request')} from ${plural(c.fresh?.shops ?? week.shops, 'shop')} this week.`;
     case 'falling':
       return `${plural(week.n, 'request')} this week, where the ${p.baselineWeeks} weeks before point to about ${one(expected)}.`;
     case 'fin_escalation':
@@ -177,7 +177,7 @@ function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightP
     case 'low_csat':
       return `Over the last ${w} weeks ${plural(window.rated, 'rating')} average ${one(window.ratingSum / window.rated)} out of 5, and ${window.bad} ${window.bad === 1 ? 'was' : 'were'} 1 or 2. Across ${appName} the average is ${one(appBase.ratingSum / Math.max(1, appBase.rated))}. ${perWeek}`;
     case 'repeat_contact':
-      return `Over the last ${w} weeks ${window.repeats} of ${window.n} requests came from a merchant who had written about the same thing within ${p.repeatDays} days (${pct(window.repeats / window.n)}). Across ${appName} it is ${pct(appBase.repeats / Math.max(1, appBase.themed))}. ${perWeek}`;
+      return `Over the last ${w} weeks ${window.repeats} of ${window.themed} requests came from a merchant who had written about the same thing within ${p.repeatDays} days (${pct(window.repeats / Math.max(1, window.themed))}). Across ${appName} it is ${pct(appBase.repeats / Math.max(1, appBase.themed))}. ${perWeek}`;
     case 'app_volume': {
       const change = expected > 0 ? (week.n - expected) / expected : 0;
       return `${plural(week.n, 'merchant request')} from ${plural(week.shops, 'shop')} this week, ${pct(Math.abs(change))} ${change >= 0 ? 'above' : 'below'} the ${p.baselineWeeks}-week average of ${one(expected)}.`;
@@ -199,7 +199,7 @@ function handlingText(c: Candidate, appName: string, p: InsightParams): InsightD
   const csat = rate(m.ratingSum, m.rated);
   const csatBase = rate(b.ratingSum, b.rated);
   parts.push(m.rated > 0 ? `${plural(m.rated, 'rating')}, average ${one(csat ?? 0)}${csatBase !== null ? ` (${appName} average ${one(csatBase)})` : ''}.` : 'No ratings.');
-  const repeatRate = rate(m.repeats, m.n);
+  const repeatRate = rate(m.repeats, m.themed);
   if (c.level === 'theme' && m.repeats > 0) parts.push(`${m.repeats} came from a merchant who had already written about this within ${p.repeatDays} days.`);
   if (m.replied >= 3 && m.replyMedian !== null) parts.push(`A person first replied after a median of ${duration(m.replyMedian)}${b.replyMedian !== null ? ` (${appName} median ${duration(b.replyMedian)})` : ''}.`);
   return { text: `Last ${p.handlingWeeks} weeks: ${parts.join(' ')}`, finRate, finBaseRate: finBase, csat, csatBase, repeatRate, repeatBaseRate: rate(b.repeats, b.themed) };
@@ -208,7 +208,7 @@ function handlingText(c: Candidate, appName: string, p: InsightParams): InsightD
 function gapText(gap: GapResult, appName: string, lang: { code: string; n: number; of: number } | null): string {
   let text: string;
   const best = gap.articles[0];
-  if (gap.status === 'unchecked') text = gap.checked === 0 ? `Help articles not checked: none are loaded for ${appName}.` : 'Help articles not checked: these requests have no stored vectors yet.';
+  if (gap.status === 'unchecked') text = gap.checked < 3 ? `Help articles not checked: too few are loaded for ${appName}.` : 'Help articles not checked: these requests have no stored vectors yet.';
   else {
     const near = Math.round(gap.coverage * gap.requests);
     const share = `${near} of ${gap.requests} of these requests are close to a help article`;

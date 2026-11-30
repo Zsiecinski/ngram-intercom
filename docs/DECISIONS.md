@@ -438,3 +438,30 @@ Zach approved all of this, including storing replies and writing draft articles 
   in 3 hours and 3 times its usual for those hours, or a theme at 5 or more from 4 shops in 24
   hours and 4 times its usual, each at p of 0.001 or less. The same spike is not mailed again
   for 12 hours.
+
+## Audit (2026-11-30)
+
+An independent review pass read the code written that day and reported 15 findings. All were
+fixed. The ones that change behaviour:
+
+- **Before anything goes to the model** a last pass (`forModel`) replaces `[URL:host]` with
+  `[URL]`, any myshopify address with `[SHOP]`, and digit runs of 7 or more with `[NUMBER]`.
+  Stored text keeps the link host and the shop address; they are just never sent.
+- **Agent names are redacted in stored replies**, like merchant names.
+- **Output checks are stricter.** A redaction marker is tested on the whole text before it is
+  split into sentences. Numbers written as words, single-quoted spans and backticks are
+  rejected. Brief and answer numbers must come from the counted facts only, not from list
+  numbering or titles. Cache keys carry `PROMPT_VERSION`: raise it when a prompt or check changes.
+- **Theme ids are never reused** (`nextThemeId`), because feedback, handled marks and alert
+  history are keyed by them.
+- **"New" reports the new topic's own counts**, and a theme can be both new and rising.
+- **Repeat contact** is measured over themed requests on both sides of the comparison.
+- **Drafts saved to Intercom** are tracked in `insight_drafts`, with a pending row written before
+  the call, so a second click or the nightly rebuild cannot create a second article.
+- **A spike is marked as mailed only after the mail went out.**
+- **One job at a time:** the nightly job and the hourly watch take the same file lock; the
+  watch skips its hour when the nightly holds it.
+- **A failed phrase feed no longer stops topics and insights**, and sends its own alert.
+- **Topics first seen by the hourly watch** are flagged again by the nightly job with the model.
+- **An app with fewer than 3 help articles** reports "not checked" instead of a false gap.
+- **Files created by the services are not world-readable** (`UMask=0027`; the database is 640).

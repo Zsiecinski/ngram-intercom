@@ -455,6 +455,18 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (key, sent_at)
   ) WITHOUT ROWID;
   `,
+  // 11: draft articles saved to Intercom, kept apart from insights (which are rebuilt nightly)
+  `
+  CREATE TABLE insight_drafts (
+    week TEXT NOT NULL,
+    key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    article_id TEXT,
+    url TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (week, key)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {
