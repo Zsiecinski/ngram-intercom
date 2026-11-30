@@ -160,7 +160,8 @@ export function measure(convs: Conv[], repeatIds: ReadonlySet<string> = new Set(
     if (repeatIds.has(c.id)) m.repeats += 1;
     if (c.plan && !/free/i.test(c.plan)) {
       m.paid += 1;
-      const name = c.plan.replace(/\s*\((?:monthly|annually|Active|Old)\)/gi, '').replace(/\s+(Subscription|Plan)\b.*$/i, '').trim() || c.plan;
+      // "[Test the Waters] 1.2% fee ..." is the plan "Test the Waters".
+      const name = c.plan.replace(/^\[([^\]]*)\]?.*$/, '$1').replace(/\s*\((?:monthly|annually|Active|Old)\)/gi, '').replace(/\s+(Subscription|Plan)\b.*$/i, '').trim() || c.plan;
       plans.set(name, (plans.get(name) ?? 0) + 1);
     }
     if (typeof c.humanSecs === 'number' && c.humanSecs >= 0) waits.push(c.humanSecs);

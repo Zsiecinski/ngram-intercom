@@ -120,8 +120,13 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const days = 90;
       const to = new Date(ctx.now() * 1000).toISOString().slice(0, 10);
       const from = new Date((ctx.now() - days * 86400) * 1000).toISOString().slice(0, 10);
-      const { text, inScope, matches } = await scored({ q: String(b.q ?? ''), apps: b.app && b.app !== 'all' ? String(b.app) : '', from, to });
-      const hits = inScope.map((x) => ({ x, s: matches(x) })).filter((h): h is { x: Stored; s: number } => h.s !== null).sort((a, c) => c.s - a.s);
+      const { text, query, inScope, matches } = await scored({ q: String(b.q ?? ''), apps: b.app && b.app !== 'all' ? String(b.app) : '', from, to });
+      // A question is a full sentence, so it sits further from any one request than a short
+      // phrase does. The cut-off follows the best match instead of a fixed number.
+      const all = inScope.map((x) => ({ x, s: dot(query, x.vec) }));
+      const best = Math.max(0, ...all.map((h) => h.s));
+      const floor = Math.max(0.25, best - 0.12);
+      const hits = all.filter((h) => h.s >= floor || matches(h.x) !== null).sort((a, c) => c.s - a.s);
       const names = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
       const first = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 1');
       const meta = db.prepare("SELECT segment, COALESCE(language, 'und') AS lang FROM conversations WHERE id = ?");
