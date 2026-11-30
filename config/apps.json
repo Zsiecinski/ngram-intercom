@@ -1,5 +1,5 @@
 {
-  "_comment": "PROPOSED in Phase 2, pending confirmation. Ordered rules, first match wins, fallback is 'unknown'. Edit, then run `npm run remap`.",
+  "_comment": "Ordered rules, first match wins, fallback is unknown. Confirmed in Phase 2. Edit, then run: npm run remap",
   "apps": [
     { "key": "kiwi", "name": "Kiwi Size Chart & Recommender" },
     { "key": "evey", "name": "Evey Events & Tickets" },

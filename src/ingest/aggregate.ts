@@ -1,0 +1,185 @@
+import type { Db } from '../db/schema.js';
+import { boilerplateCandidates, removeBoilerplate, textHash } from './clean.js';
+import { conversationGrams, type WordLists } from './ngrams.js';
+
+/** The corpus: conversations that count toward totals, charts and the feed. */
+export const CORPUS = `deleted = 0 AND excluded IS NULL AND merchant_msg_count > 0 AND week IS NOT NULL`;
+
+export const ALL = '*';
+
+function weekFilter(weeks: string[] | undefined, column = 'week'): { sql: string; params: string[] } {
+  if (!weeks) return { sql: '', params: [] };
+  if (weeks.length === 0) return { sql: ' AND 0', params: [] };
+  return { sql: ` AND ${column} IN (${weeks.map(() => '?').join(', ')})`, params: weeks };
+}
+
+/**
+ * weekly_totals holds one row per (week, app, segment) plus rollups where app and/or segment is "*".
+ * Distinct shops cannot be summed across rows, so the rollups are computed, not added up.
+ */
+export function rebuildWeeklyTotals(db: Db, weeks?: string[]): void {
+  const f = weekFilter(weeks);
+  db.transaction(() => {
+    db.prepare(`DELETE FROM weekly_totals WHERE 1 = 1${f.sql}`).run(...f.params);
+    const groups: Array<[string, string, string]> = [
+      ['app_key', 'segment', 'week, app_key, segment'],
+      ['app_key', `'${ALL}'`, 'week, app_key'],
+      [`'${ALL}'`, 'segment', 'week, segment'],
+      [`'${ALL}'`, `'${ALL}'`, 'week'],
+    ];
+    for (const [app, segment, groupBy] of groups) {
+      db.prepare(
+        `INSERT INTO weekly_totals (week, app_key, segment, conversations, shops)
+         SELECT week, ${app}, ${segment}, COUNT(*), COUNT(DISTINCT shop_key)
+         FROM conversations WHERE ${CORPUS}${f.sql} GROUP BY ${groupBy}`,
+      ).run(...f.params);
+    }
+  })();
+}
+
+interface GramStat {
+  n: number;
+  convs: number;
+  shops: Set<string>;
+  finEscalated: number;
+  rated: number;
+  ratingSum: number;
+}
+
+export const NGRAM_MIN_CONVS = 3;
+
+/** Rebuilds ngram_weekly for the given weeks (all weeks when omitted), one week at a time. */
+export function rebuildNgramWeekly(db: Db, lists: WordLists, weeks?: string[], minConvs = NGRAM_MIN_CONVS): { weeks: number; rows: number } {
+  const target =
+    weeks ?? (db.prepare(`SELECT DISTINCT week FROM conversations WHERE ${CORPUS} ORDER BY week`).all() as Array<{ week: string }>).map((r) => r.week);
+  const convStmt = db.prepare(`SELECT id, app_key, shop_key, segment, rating FROM conversations WHERE ${CORPUS} AND week = ?`);
+  const msgStmt = db.prepare(
+    `SELECT m.conversation_id AS cid, m.text FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE c.week = ? AND m.is_dup = 0 ORDER BY m.conversation_id, m.seq`,
+  );
+  const insert = db.prepare(
+    `INSERT INTO ngram_weekly (week, app_key, n, gram, conv_count, shop_count, fin_escalated_count, rated_count, rating_sum)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let rows = 0;
+  for (const week of target) {
+    const convs = convStmt.all(week) as Array<{ id: string; app_key: string; shop_key: string; segment: string; rating: number | null }>;
+    const texts = new Map<string, string[]>();
+    for (const m of msgStmt.all(week) as Array<{ cid: string; text: string }>) {
+      const list = texts.get(m.cid);
+      if (list) list.push(m.text);
+      else texts.set(m.cid, [m.text]);
+    }
+    const stats = new Map<string, Map<string, GramStat>>(); // app -> gram -> stat
+    const bump = (app: string, gram: string, n: number, c: (typeof convs)[number]) => {
+      let byGram = stats.get(app);
+      if (!byGram) stats.set(app, (byGram = new Map()));
+      let s = byGram.get(gram);
+      if (!s) byGram.set(gram, (s = { n, convs: 0, shops: new Set(), finEscalated: 0, rated: 0, ratingSum: 0 }));
+      s.convs += 1;
+      s.shops.add(c.shop_key);
+      if (c.segment === 'fin_escalated') s.finEscalated += 1;
+      if (c.rating !== null) {
+        s.rated += 1;
+        s.ratingSum += c.rating;
+      }
+    };
+    for (const c of convs) {
+      const grams = conversationGrams(texts.get(c.id) ?? [], lists);
+      for (const [gram, n] of grams) {
+        bump(c.app_key, gram, n, c);
+        bump(ALL, gram, n, c);
+      }
+    }
+    db.transaction(() => {
+      db.prepare('DELETE FROM ngram_weekly WHERE week = ?').run(week);
+      for (const [app, byGram] of stats) {
+        for (const [gram, s] of byGram) {
+          if (s.convs < minConvs) continue;
+          insert.run(week, app, s.n, gram, s.convs, s.shops.size, s.finEscalated, s.rated, s.ratingSum);
+          rows += 1;
+        }
+      }
+    })();
+  }
+  return { weeks: target.length, rows };
+}
+
+export function loadBoilerplate(db: Db): Set<string> {
+  return new Set((db.prepare('SELECT line_hash FROM boilerplate_lines WHERE is_boilerplate = 1').all() as Array<{ line_hash: string }>).map((r) => r.line_hash));
+}
+
+/**
+ * Counts in how many distinct conversations each long line appears, flags lines seen in more than
+ * `minConvs` conversations as boilerplate (the flag is sticky), then removes those lines from stored
+ * messages. Returns the weeks whose aggregates are stale.
+ */
+export function rebuildBoilerplate(db: Db, minConvs: number, now: number): { flagged: number; messagesChanged: number; weeks: string[] } {
+  const counts = new Map<string, { count: number; line: string }>();
+  let currentConv = '';
+  let seen = new Set<string>();
+  const all = db.prepare('SELECT conversation_id AS cid, text FROM messages ORDER BY conversation_id').iterate() as IterableIterator<{ cid: string; text: string }>;
+  for (const m of all) {
+    if (m.cid !== currentConv) {
+      currentConv = m.cid;
+      seen = new Set();
+    }
+    for (const { hash, line } of boilerplateCandidates(m.text)) {
+      if (seen.has(hash)) continue;
+      seen.add(hash);
+      const entry = counts.get(hash);
+      if (entry) entry.count += 1;
+      else counts.set(hash, { count: 1, line });
+    }
+  }
+
+  let flagged = 0;
+  db.transaction(() => {
+    const upsert = db.prepare(
+      `INSERT INTO boilerplate_lines (line_hash, conv_count, text, is_boilerplate, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (line_hash) DO UPDATE SET
+         conv_count = MAX(conv_count, excluded.conv_count),
+         is_boilerplate = MAX(is_boilerplate, excluded.is_boilerplate),
+         updated_at = excluded.updated_at`,
+    );
+    for (const [hash, entry] of counts) {
+      // Only keep rows that matter: flagged lines, or lines at least a fifth of the way there.
+      const isBoilerplate = entry.count > minConvs ? 1 : 0;
+      if (!isBoilerplate && entry.count < Math.max(3, Math.ceil(minConvs / 5))) continue;
+      upsert.run(hash, entry.count, entry.line.slice(0, 300), isBoilerplate, now);
+      flagged += isBoilerplate;
+    }
+  })();
+
+  const boilerplate = loadBoilerplate(db);
+  if (boilerplate.size === 0) return { flagged, messagesChanged: 0, weeks: [] };
+
+  const touched = new Set<string>();
+  let messagesChanged = 0;
+  db.transaction(() => {
+    const update = db.prepare('UPDATE messages SET text = ?, text_hash = ? WHERE rid = ?');
+    const remove = db.prepare('DELETE FROM messages WHERE rid = ?');
+    const rows = db.prepare('SELECT rid, conversation_id AS cid, text FROM messages').all() as Array<{ rid: number; cid: string; text: string }>;
+    for (const m of rows) {
+      const cleaned = removeBoilerplate(m.text, boilerplate);
+      if (cleaned === m.text) continue;
+      messagesChanged += 1;
+      touched.add(m.cid);
+      if (/[\p{L}\p{N}]/u.test(cleaned)) update.run(cleaned, textHash(cleaned), m.rid);
+      else remove.run(m.rid);
+    }
+    const recount = db.prepare(
+      `UPDATE conversations SET
+         merchant_msg_count = (SELECT COUNT(*) FROM messages WHERE conversation_id = conversations.id),
+         first_merchant_at = (SELECT MIN(created_at) FROM messages WHERE conversation_id = conversations.id)
+       WHERE id = ?`,
+    );
+    for (const cid of touched) recount.run(cid);
+  })();
+
+  const weeks =
+    touched.size === 0
+      ? []
+      : (db.prepare('SELECT DISTINCT week FROM conversations WHERE week IS NOT NULL').all() as Array<{ week: string }>).map((r) => r.week);
+  return { flagged, messagesChanged, weeks };
+}
