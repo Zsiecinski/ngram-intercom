@@ -1,4 +1,5 @@
 [Unit]
+OnFailure=ngram-alert@%n.service
 Description=ngram-intercom SQLite backup (VACUUM INTO, verified, 14 day rotation)
 
 [Service]

@@ -1,4 +1,5 @@
 [Unit]
+OnFailure=ngram-alert@%n.service
 Description=ngram-intercom nightly sync from Intercom, then score the feed
 After=network-online.target
 Wants=network-online.target

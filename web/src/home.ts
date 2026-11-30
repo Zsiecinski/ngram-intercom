@@ -182,7 +182,12 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     });
     const convs = h('button', { class: 'btn', 'data-testid': 'insight-conversations' }, `${i.conversations === 1 ? '1 conversation' : `${num(i.conversations)} conversations`}${i.scope === 'window' ? `, ${i.numbers.windowWeeks} weeks` : ''}`);
     convs.addEventListener('click', () => openConversations(i));
-    el.append(h('div', { class: 'insight-actions' }, chart, convs, useful, notUseful, reasons, note));
+    const done = i.level === 'app' ? null : h('button', { class: 'btn', 'data-testid': 'handled', title: 'You acted on this. It leaves the list and its numbers are tracked.' }, 'Handled');
+    done?.addEventListener('click', async () => {
+      await api.handled({ week: feed.week, key: i.key, handled: true });
+      shell.go(location.pathname + location.search, true);
+    });
+    el.append(h('div', { class: 'insight-actions' }, chart, convs, done, useful, notUseful, reasons, note));
     return el;
   };
 
@@ -220,6 +225,30 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   };
   body.append(section('What changed', `Ranked by impact. Needs at least ${feed.floor} shops to show here.`, feed.insights, 'insights'));
   if (feed.continuing.length > 0) body.append(section('Continuing', 'Also flagged last week and still going.', feed.continuing, 'continuing', true));
+
+  // ---- handled: did the number move? ----
+  if (feed.handled.length > 0) {
+    const box = h('section', { class: 'insights', 'data-testid': 'handled-list' }, h('header', {}, h('h2', {}, 'Handled'), h('span', { class: 'muted small' }, 'What you acted on, then and now. Each stays here for 12 weeks.')));
+    const pc = (x: number | null) => (x === null ? 'no Fin' : `${Math.round(x * 100)}%`);
+    for (const x of feed.handled) {
+      const undo = h('button', { class: 'btn link' }, 'Undo');
+      undo.addEventListener('click', async () => {
+        await api.handled({ week: feed.week, key: x.key, handled: false });
+        shell.go(location.pathname + location.search, true);
+      });
+      const better = x.now && x.then.finRate !== null && x.now.finRate !== null ? (x.now.finRate <= x.then.finRate - 0.1 ? 'good' : x.now.finRate >= x.then.finRate + 0.1 ? 'bad' : '') : '';
+      box.append(h('article', { class: 'insight handled' },
+        h('div', { class: 'insight-top' }, h('span', { class: 'kind also' }, x.tag), isAll ? h('span', { class: 'muted small' }, appName(x.app)) : null, h('span', { class: 'muted small' }, `handled week of ${shortDate(x.markedWeek)}`)),
+        h('h3', {}, x.title),
+        x.now
+          ? h('div', { class: 'tiles two' },
+              h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, 'Requests a week'), h('div', { class: 'tile-value' }, `${x.then.perWeek} → ${x.now.perWeek}`), h('div', { class: 'tile-sub' }, `then, and ${x.weeksSince} week${x.weeksSince === 1 ? '' : 's'} later`)),
+              h('div', { class: `tile ${better}` }, h('div', { class: 'tile-label' }, 'Fin handed to a person'), h('div', { class: 'tile-value' }, `${pc(x.then.finRate)} → ${pc(x.now.finRate)}`), h('div', { class: 'tile-sub' }, 'over 4 weeks, then and now')))
+          : h('p', { class: 'muted' }, `Then: ${x.then.perWeek} requests a week, Fin handed off ${pc(x.then.finRate)}. Comparison starts next week.`),
+        undo));
+    }
+    body.append(box);
+  }
 
   // ---- collapsed: hidden as noise, raw phrase table ----
   const hidden = h('details', { class: 'tool', 'data-testid': 'hidden-insights' }, h('summary', {}, `Hidden as noise (${feed.hidden.length})`));

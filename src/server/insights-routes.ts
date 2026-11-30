@@ -81,6 +81,35 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       };
     };
 
+    /** Requests a week and Fin hand-off rate for a theme or language group over the handling window ending with `week`. */
+    const measureGroup = (key: string, week: string): { perWeek: number; finRate: number | null } | null => {
+      const [kind, a, b] = key.split(':');
+      const from = shiftWeek(week, -(params.handlingWeeks - 1));
+      const corpus = CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1');
+      let row: { n: number; fin: number; esc: number } | undefined;
+      if (kind === 'theme') row = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(c.segment LIKE 'fin_%'), 0) AS fin, COALESCE(SUM(c.segment = 'fin_escalated'), 0) AS esc FROM conversations c JOIN topics t ON t.id = c.topic_id WHERE ${corpus} AND t.theme_id = ? AND c.week >= ? AND c.week <= ?`).get(Number(a), from, week) as typeof row;
+      else if (kind === 'lang') row = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(c.segment LIKE 'fin_%'), 0) AS fin, COALESCE(SUM(c.segment = 'fin_escalated'), 0) AS esc FROM conversations c WHERE ${corpus} AND c.app_key = ? AND c.language = ? AND c.week >= ? AND c.week <= ?`).get(a, b, from, week) as typeof row;
+      if (!row) return null;
+      return { perWeek: Number((row.n / params.handlingWeeks).toFixed(1)), finRate: row.fin > 0 ? row.esc / row.fin : null };
+    };
+
+    app.post('/api/insights/handled', async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const week = String(b.week ?? '');
+      const key = String(b.key ?? '');
+      if (b.handled === false) {
+        db.prepare('DELETE FROM insight_handled WHERE key = ?').run(key);
+        return { handled: false };
+      }
+      const row = WEEK_RE.test(week) ? (db.prepare('SELECT app_key, title, data_json FROM insights WHERE week = ? AND key = ?').get(week, key) as { app_key: string; title: string; data_json: string } | undefined) : undefined;
+      if (!row) throw new HttpError(404, 'Insight not found');
+      const d = JSON.parse(row.data_json) as InsightData;
+      if (d.level === 'app') throw new HttpError(400, 'A volume change cannot be marked as handled');
+      const snapshot = { perWeek: Number((d.numbers.window.n / d.numbers.windowWeeks).toFixed(1)), finRate: d.handling.finRate };
+      db.prepare('INSERT INTO insight_handled (key, app_key, title, tag, week, snapshot_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET app_key = excluded.app_key, title = excluded.title, tag = excluded.tag, week = excluded.week, snapshot_json = excluded.snapshot_json, created_at = excluded.created_at').run(key, row.app_key, row.title, d.tag, week, JSON.stringify(snapshot), ctx.now());
+      return { handled: true };
+    });
+
     app.get('/api/insights', async (req: FastifyRequest<{ Querystring: Query }>) => {
       const week = weekOf(req.query);
       const appKey = appOf(req.query);
@@ -93,8 +122,11 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       const muted = (r: Row) => (past.get(r.key)?.no ?? 0) >= 2;
       const rank = (r: Row) => r.impact * 0.5 ** (past.get(r.key)?.no ?? 0) * ((past.get(r.key)?.yes ?? 0) > 0 ? 1.25 : 1);
       rows.sort((a, b) => rank(b) - rank(a));
-      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor && !muted(r));
-      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor && !muted(r)));
+      // Handled insights leave the lists for 12 weeks and are tracked separately.
+      const handledRows = (db.prepare('SELECT key, app_key, title, tag, week, snapshot_json FROM insight_handled WHERE week <= ? AND week >= ?').all(week, shiftWeek(week, -12)) as Array<{ key: string; app_key: string; title: string; tag: string; week: string; snapshot_json: string }>).filter((x) => appKey === 'all' || x.app_key === appKey);
+      const isHandled = new Set(handledRows.map((x) => x.key));
+      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor && !muted(r) && !isHandled.has(r.key));
+      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor && !muted(r)) && !isHandled.has(r.key));
       const briefRow = db.prepare('SELECT data_json FROM briefs WHERE week = ? AND app_key = ?').get(week, appKey) as { data_json: string } | undefined;
       const computed = (db.prepare('SELECT MAX(created_at) AS at FROM insights WHERE week = ?').get(week) as { at: number | null }).at;
       const apps = (db.prepare(`SELECT app_key AS app, COUNT(*) AS n FROM conversations WHERE ${CORPUS} AND week = ? GROUP BY app_key ORDER BY n DESC`).all(week) as Array<{ app: string; n: number }>).map((r) => r.app);
@@ -108,6 +140,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         insights: visible.filter((r) => r.continuing === 0).map((r) => present(r, feedback)),
         continuing: visible.filter((r) => r.continuing === 1).map((r) => present(r, feedback)),
         hidden: hidden.map((r) => ({ key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: r.status === 'hidden' ? (r.reason ?? 'hidden') : muted(r) ? `you marked it not useful ${past.get(r.key)!.no} times` : `fewer than ${floor} shops (shown on the app tab)` })),
+        handled: handledRows.map((x) => ({ key: x.key, app: x.app_key, title: x.title, tag: x.tag, markedWeek: x.week, weeksSince: Math.round((Date.parse(week) - Date.parse(x.week)) / (7 * 86400_000)), then: JSON.parse(x.snapshot_json) as { perWeek: number; finRate: number | null }, now: x.week < week ? measureGroup(x.key, week) : null })),
         feedbackReasons: FEEDBACK_REASONS,
         events: db.prepare('SELECT date, COALESCE(end_date, date) AS endDate, label FROM events WHERE date <= ? AND COALESCE(end_date, date) >= ? ORDER BY date').all(shiftWeek(week, 1), week),
       };

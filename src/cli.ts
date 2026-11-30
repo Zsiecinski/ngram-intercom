@@ -273,7 +273,36 @@ async function pipelineCommand(opts: Record<string, string>): Promise<Record<str
   } finally {
     db.close();
   }
+  // A failed step does not fail the job (the next night retries), so it gets its own alert.
+  if (failed) {
+    try {
+      await notifyCommand({ failure: 'true', unit: 'ngram-sync.service (topics or insights step)' });
+    } catch {
+      /* the failure is already recorded in sync_runs */
+    }
+  }
   return { steps };
+}
+
+/** Sends the Monday brief (--brief), a failure alert (--failure --unit=name) or a test mail (--test). */
+async function notifyCommand(opts: Record<string, string>): Promise<Record<string, unknown>> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const { briefMail, failureMail, mailConfig, sendMail } = await import('./notify.js');
+  const { lastCompleteWeek } = await import('./query/engine.js');
+  const mail = mailConfig();
+  if (!mail) return { sent: false, reason: 'MAIL_TO is not set' };
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    const week = opts.week ?? lastCompleteWeek(Math.floor(Date.now() / 1000));
+    const message = opts.failure === 'true' ? failureMail(db, opts.unit ?? 'ngram-sync.service', mail)
+      : opts.test === 'true' ? { subject: 'ngram: test message', text: 'Mail from the ngram server works.', html: '<p>Mail from the ngram server works.</p>' }
+        : briefMail(db, week, mail);
+    if (!message) return { sent: false, reason: `no brief stored for ${week}` };
+    if (opts['dry-run'] === 'true') return { sent: false, subject: message.subject, text: message.text };
+    return { sent: true, subject: message.subject, response: await sendMail(mail, message) };
+  } finally {
+    db.close();
+  }
 }
 
 /** Scores the last N complete weeks, oldest first, and prints the top insights of each as Markdown or CSV. */
@@ -447,6 +476,11 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'notify') {
+    console.log(JSON.stringify(await notifyCommand(opts)));
+    return 0;
+  }
+
   if (name === 'pipeline') {
     console.log(JSON.stringify(await pipelineCommand(opts), null, 2));
     return 0;
@@ -493,6 +527,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
     console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics and themes, name them (--refit --refit-themes --no-name --rename --reflag)`);
+    console.error(`  ${'notify'.padEnd(18)} email the weekly brief (--brief --week=YYYY-MM-DD), a failure alert (--failure --unit=name) or a test (--test); --dry-run prints it`);
     console.error(`  ${'pipeline'.padEnd(18)} the nightly steps after the sync: topics, then insights, each timed`);
     console.error(`  ${'backtest'.padEnd(18)} score the last N complete weeks and print their top insights (--weeks=8 --top=5 --format=csv)`);
     console.error(`  ${'insights'.padEnd(18)} refresh help articles, detect what changed, write insights and the brief (--week=YYYY-MM-DD --weeks=8 --no-articles)`);

@@ -165,6 +165,7 @@ export interface InsightFeed {
   insights: Insight[];
   continuing: Insight[];
   hidden: Array<{ key: string; app: string; title: string; tag: string; shops: number; reason: string }>;
+  handled: Array<{ key: string; app: string; title: string; tag: string; markedWeek: string; weeksSince: number; then: { perWeek: number; finRate: number | null }; now: { perWeek: number; finRate: number | null } | null }>;
   feedbackReasons: string[];
   events: Array<{ date: string; endDate: string; label: string }>;
 }
@@ -232,6 +233,7 @@ export const api = {
   insights: (p: { app?: string; week?: string }) => request<InsightFeed>('GET', `/api/insights${qs(p)}`),
   insightConversations: (p: { week: string; key: string; scope: string; page: number }) => request<InsightConversations>('GET', `/api/insights/conversations${qs(p)}`),
   feedback: (body: { week: string; key: string; useful: boolean | null; reason?: string | null }) => request<{ feedback: Insight['feedback'] }>('POST', '/api/insights/feedback', body),
+  handled: (body: { week: string; key: string; handled: boolean }) => request<{ handled: boolean }>('POST', '/api/insights/handled', body),
   groupList: (p: { app?: string }) => request<GroupList>('GET', `/api/groups${qs(p)}`),
   groupSeries: (query: string) => request<GroupSeries>('GET', `/api/groups/series${query}`),
   meaningSeries: (query: string) => request<GroupSeries>('GET', `/api/meaning/series${query}`),

@@ -7,6 +7,7 @@ import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/top
 import { checkBullets, checkSentences, enrichBriefs, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
 import { buildApp } from '../src/server/app.js';
 import { insightsRoutes } from '../src/server/insights-routes.js';
+import { briefMail, failureMail } from '../src/notify.js';
 import { lists } from './fixtures.js';
 import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
 
@@ -242,5 +243,34 @@ describe('feedback', () => {
     expect(after.insights.map((i) => i.key)).not.toContain(top.key);
     expect(after.hidden.find((x) => x.key === top.key)!.reason).toBe('you marked it not useful 2 times');
     await app.close();
-  });
+  }, 30000);
+
+  it('moves a handled insight out of the list and tracks its numbers, and the brief mail carries no merchant text', async () => {
+    const db = seedDemo();
+    seedDemoTopics(db);
+    for (const week of [shiftWeek(DEMO_WEEK, -1), DEMO_WEEK]) runInsights({ db, week, params: p, model: 'none', now: DEMO_NOW });
+    const app = buildApp({ db, intercomAppId: 'x', minDenominator: 20, lists, now: () => DEMO_NOW }, [insightsRoutes(p)]);
+    const get = async (week: string) => (await app.inject({ url: `/api/insights?week=${week}&app=kiwi` })).json() as { insights: Array<{ key: string }>; continuing: Array<{ key: string }>; handled: Array<{ key: string; then: { perWeek: number }; now: { perWeek: number } | null }> };
+    const prev = shiftWeek(DEMO_WEEK, -1);
+    const target = (await get(DEMO_WEEK)).insights[0]!.key;
+    const post = (body: unknown) => app.inject({ method: 'POST', url: '/api/insights/handled', headers: { 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+    expect((await post({ week: DEMO_WEEK, key: target, handled: true })).statusCode).toBe(200);
+    const same = await get(DEMO_WEEK);
+    expect([...same.insights, ...same.continuing].map((i) => i.key)).not.toContain(target);
+    expect(same.handled).toMatchObject([{ key: target, now: null }]);
+    // Marked a week earlier, the current week shows then and now.
+    db.prepare('UPDATE insight_handled SET week = ?').run(prev);
+    const later = (await get(DEMO_WEEK)).handled[0]!;
+    expect(later.now!.perWeek).toBeGreaterThan(0);
+    expect(later.then.perWeek).toBeGreaterThan(0);
+    const mail = briefMail(db, DEMO_WEEK, { to: 'a@example.com', from: 'b@example.com', smtpUrl: 'smtp://127.0.0.1:25', publicUrl: 'https://ngram.example.com' })!;
+    expect(mail.subject).toBe('Support brief: Oct 19 to Oct 25');
+    expect(mail.text).toContain('merchant requests');
+    expect(mail.text).toContain(`https://ngram.example.com/?week=${DEMO_WEEK}`);
+    expect(mail.text).not.toMatch(/topic\d+ detail\d+/); // the demo message bodies
+    expect(failureMail(db, 'ngram-sync.service', { to: 'a@example.com', from: 'b@example.com', smtpUrl: '', publicUrl: '' }).subject).toBe('ngram: ngram-sync.service failed');
+    await post({ week: DEMO_WEEK, key: target, handled: false });
+    expect((await get(DEMO_WEEK)).handled).toEqual([]);
+    await app.close();
+  }, 30000);
 });

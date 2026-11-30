@@ -1,0 +1,11 @@
+[Unit]
+Description=Email the ngram-intercom weekly brief on Monday
+
+[Timer]
+# Monday 13:00 UTC, after the nightly job has scored the week that just ended.
+OnCalendar=Mon *-*-* 13:00:00
+Persistent=true
+Unit=ngram-brief.service
+
+[Install]
+WantedBy=timers.target

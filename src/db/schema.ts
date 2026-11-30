@@ -418,6 +418,18 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   `,
+  // 9: insights marked as handled, with the numbers at that moment
+  `
+  CREATE TABLE insight_handled (
+    key TEXT PRIMARY KEY,
+    app_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    week TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {
