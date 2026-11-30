@@ -1,0 +1,252 @@
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export type Db = Database.Database;
+
+/**
+ * Redaction markers are stored in messages.text as [EMAIL], [PHONE], [TOKEN], [NAME], [URL:host].
+ * FTS indexes a transformed copy in which each marker is one unusual token, so a search for the
+ * word "email" or "phone" never matches a redaction marker. Snippets are mapped back for display.
+ */
+export const FTS_MARKERS: Array<[string, string]> = [
+  ['[EMAIL]', '[xqemailqx]'],
+  ['[PHONE]', '[xqphoneqx]'],
+  ['[TOKEN]', '[xqtokenqx]'],
+  ['[NAME]', '[xqnameqx]'],
+  ['[URL:', '[xqurlqx:'],
+];
+
+function ftsExpr(column: string): string {
+  return FTS_MARKERS.reduce((expr, [from, to]) => `replace(${expr}, '${from}', '${to}')`, column);
+}
+
+/** Maps FTS marker tokens in a snippet back to their display form. */
+export function restoreMarkers(text: string): string {
+  return FTS_MARKERS.reduce((acc, [from, to]) => acc.split(to).join(from), text);
+}
+
+const MIGRATIONS: string[] = [
+  // 1: core tables
+  `
+  CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    first_merchant_at INTEGER,
+    week TEXT,
+    day TEXT,
+    app_key TEXT NOT NULL DEFAULT 'unknown',
+    shop_id TEXT,
+    shop_key TEXT,
+    brand_id TEXT,
+    team_assignee_id TEXT,
+    admin_assignee_id TEXT,
+    state TEXT,
+    source_type TEXT,
+    channel TEXT,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    plan TEXT,
+    app_plan TEXT,
+    language TEXT,
+    ai_agent_participated INTEGER NOT NULL DEFAULT 0,
+    fin_source_type TEXT,
+    fin_resolution_state TEXT,
+    fin_last_answer_type TEXT,
+    segment TEXT NOT NULL DEFAULT 'no_reply',
+    rating INTEGER,
+    has_rating_remark INTEGER NOT NULL DEFAULT 0,
+    merchant_msg_count INTEGER NOT NULL DEFAULT 0,
+    contact_hash TEXT,
+    parts_truncated INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    excluded TEXT,
+    synced_at INTEGER NOT NULL,
+    -- inputs kept so app rules can be reapplied without refetching (npm run remap)
+    source_url_host TEXT,
+    fin_source_title TEXT,
+    contact_app TEXT
+  );
+  CREATE INDEX conversations_week ON conversations (week, app_key, segment);
+  CREATE INDEX conversations_day ON conversations (day);
+  CREATE INDEX conversations_updated ON conversations (updated_at);
+  CREATE INDEX conversations_first ON conversations (first_merchant_at);
+
+  CREATE TABLE messages (
+    rid INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    author_type TEXT NOT NULL,
+    text TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    is_dup INTEGER NOT NULL DEFAULT 0,
+    lang TEXT
+  );
+  CREATE INDEX messages_conversation ON messages (conversation_id, seq);
+
+  CREATE VIEW messages_fts_src AS
+    SELECT rid AS rowid, ${ftsExpr('text')} AS text FROM messages;
+
+  CREATE VIRTUAL TABLE messages_fts USING fts5(
+    text, content='messages_fts_src', content_rowid='rowid',
+    tokenize='unicode61 remove_diacritics 2'
+  );
+  CREATE VIRTUAL TABLE messages_fts_stem USING fts5(
+    text, content='messages_fts_src', content_rowid='rowid',
+    tokenize='porter unicode61'
+  );
+
+  CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts (rowid, text) VALUES (new.rid, ${ftsExpr('new.text')});
+    INSERT INTO messages_fts_stem (rowid, text) VALUES (new.rid, ${ftsExpr('new.text')});
+  END;
+  CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.rid, ${ftsExpr('old.text')});
+    INSERT INTO messages_fts_stem (messages_fts_stem, rowid, text) VALUES ('delete', old.rid, ${ftsExpr('old.text')});
+  END;
+  CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.rid, ${ftsExpr('old.text')});
+    INSERT INTO messages_fts_stem (messages_fts_stem, rowid, text) VALUES ('delete', old.rid, ${ftsExpr('old.text')});
+    INSERT INTO messages_fts (rowid, text) VALUES (new.rid, ${ftsExpr('new.text')});
+    INSERT INTO messages_fts_stem (rowid, text) VALUES (new.rid, ${ftsExpr('new.text')});
+  END;
+
+  CREATE TABLE weekly_totals (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    segment TEXT NOT NULL,
+    conversations INTEGER NOT NULL,
+    shops INTEGER NOT NULL,
+    PRIMARY KEY (week, app_key, segment)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE ngram_weekly (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    gram TEXT NOT NULL,
+    conv_count INTEGER NOT NULL,
+    shop_count INTEGER NOT NULL,
+    fin_escalated_count INTEGER NOT NULL,
+    rated_count INTEGER NOT NULL,
+    rating_sum INTEGER NOT NULL,
+    PRIMARY KEY (week, app_key, gram)
+  ) WITHOUT ROWID;
+  CREATE INDEX ngram_weekly_gram ON ngram_weekly (gram, app_key, week);
+
+  CREATE TABLE phrase_state (
+    gram TEXT NOT NULL,
+    app_key TEXT NOT NULL DEFAULT '*',
+    status TEXT NOT NULL DEFAULT 'none' CHECK (status IN ('muted', 'pinned', 'none')),
+    label TEXT,
+    label_source TEXT,
+    hidden_reason TEXT,
+    note TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (gram, app_key)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE apps (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+
+  CREATE TABLE app_rules (
+    position INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'rule' CHECK (kind IN ('rule', 'exclude')),
+    field TEXT NOT NULL,
+    match TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    app_key TEXT,
+    reason TEXT
+  );
+
+  CREATE TABLE term_groups (
+    name TEXT PRIMARY KEY,
+    terms_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    label TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'other',
+    app_key TEXT,
+    url TEXT,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE boilerplate_lines (
+    line_hash TEXT PRIMARY KEY,
+    conv_count INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    is_boilerplate INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+
+  CREATE TABLE contacts_cache (
+    contact_hash TEXT PRIMARY KEY,
+    shop_id TEXT,
+    plan TEXT,
+    app_plan TEXT,
+    application TEXT,
+    fetched_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+
+  CREATE TABLE sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+
+  CREATE TABLE fetch_queue (
+    conversation_id TEXT PRIMARY KEY,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    enqueued_at INTEGER NOT NULL,
+    finished_at INTEGER
+  ) WITHOUT ROWID;
+  CREATE INDEX fetch_queue_status ON fetch_queue (status);
+
+  CREATE TABLE sync_runs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL DEFAULT 'running',
+    stats_json TEXT,
+    error TEXT
+  );
+  `,
+];
+
+export function migrate(db: Db): void {
+  const current = db.pragma('user_version', { simple: true }) as number;
+  for (let version = current; version < MIGRATIONS.length; version++) {
+    db.transaction(() => {
+      db.exec(MIGRATIONS[version]!);
+      db.pragma(`user_version = ${version + 1}`);
+    })();
+  }
+}
+
+export function openDb(path: string): Db {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path);
+  db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 10000');
+  migrate(db);
+  return db;
+}
+
+export function dbPath(dataDir: string): string {
+  return `${dataDir.replace(/[\\/]+$/, '')}/ngram.db`;
+}
