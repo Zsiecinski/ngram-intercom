@@ -64,7 +64,7 @@ arrive as `unknown` on 2.18: log and skip.
 - Deploy the committed HEAD: `NGRAM_DEPLOY_HOST=<ssh host> sh scripts/deploy.sh` (copies, `npm ci`,
   build, installs units, restarts the web app). It never touches nginx.
 - `systemctl restart ngram-intercom`, `journalctl -u ngram-intercom -f`
-- Nightly: `ngram-sync.timer` (sync, phrase feed, then `pipeline`: topics and insights), `ngram-backup.timer`. Run by hand with
+- Nightly: `ngram-sync.timer` (sync, phrase feed, then `pipeline`: topics and insights), `ngram-backup.timer`. Mondays 13:00 UTC: `ngram-brief.timer` emails the brief. A failed job emails an alert (`ngram-alert@.service`). Test mail: `cli notify --test`. Run by hand with
   `systemctl start ngram-sync.service`.
 - CLI on the VPS: `cd /opt/ngram-intercom && sudo -u ngram node --env-file=/etc/ngram-intercom/ngram.env dist/cli.js <command>`
   Commands: check, sync:backfill, sync:incremental, remap, movers, topics, insights, pipeline, backtest, backup, verify.

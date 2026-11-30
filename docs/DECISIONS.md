@@ -387,3 +387,21 @@ is now set on the VPS.
   (same as live), full-text search working.
 - **Backtest scoring** stays with Zach: whether an insight is "real" is his call. The feedback
   buttons on the cards now collect the same judgement week by week.
+
+## Email and the Handled button (2026-11-30)
+
+- **Mail goes through the mail service already on the VPS** (`SMTP_URL` defaults to
+  `smtp://127.0.0.1:25`). A test message was accepted by the recipient's mail server. Mail from
+  a plain server can land in spam; if it does, set `SMTP_URL` to a real mailbox with
+  `ngram-set-key SMTP_URL`. `MAIL_TO`, `MAIL_FROM` and `PUBLIC_URL` live in the env file, not in
+  the repository.
+- **Monday brief:** `ngram-brief.timer`, Mondays 13:00 UTC, sends the all-apps brief and a
+  "what to do" list (insights with 5 or more shops, without volume lines, "no action" items and
+  anything marked handled). Counts and theme-level summaries only, no merchant text.
+- **Failure alert:** `ngram-sync.service` and `ngram-backup.service` have
+  `OnFailure=ngram-alert@%n.service`, which mails the latest job records. A failed topics or
+  insights step does not fail the job, so the pipeline sends the same alert itself.
+- **Handled:** marking a card stores the group's requests a week and Fin hand-off rate at that
+  moment. For 12 weeks the group stays out of the lists and the brief mail, and a "Handled"
+  section shows then against now, measured the same way (4 weeks ending with the viewed week).
+  Volume cards cannot be marked. Undo removes the mark.
