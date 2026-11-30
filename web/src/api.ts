@@ -147,6 +147,7 @@ export interface Insight {
   level: 'theme' | 'app' | 'language';
   topics: Array<{ id: number; title: string; n: number; nWeek: number }>;
   examples: Array<{ date: string; lang: string; segment: string; snippet: string; intercomUrl: string }>;
+  written: { asking: string; cause: string; nextStep: string; verdict: string; articleUrl: string | null } | null;
   feedback: { useful: boolean; reason: string | null } | null;
 }
 

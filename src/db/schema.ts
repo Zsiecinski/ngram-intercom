@@ -409,6 +409,15 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (week, key)
   ) WITHOUT ROWID;
   `,
+  // 8: help article text (public content) and cached model-written insight text
+  `
+  ALTER TABLE articles ADD COLUMN body TEXT;
+  CREATE TABLE insight_texts (
+    cache_key TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {

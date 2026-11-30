@@ -254,3 +254,18 @@ table.feed td:first-child { overflow-wrap: anywhere; }
   .hidden-list { overflow-x: auto; }
   .list-row { flex-wrap: wrap; }
 }
+
+/* ---- written insight text and polish ---- */
+.insight .asking { margin: 6px 0 0; font-size: 16px; line-height: 1.45; }
+.insight .asking + .what { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.gapbadge { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.gapbadge.covered { background: #e3ecdf; color: #2f5a27; }
+.gapbadge.partial { background: #f4e7c4; color: #6f4a00; }
+.gapbadge.none { background: #f6dfd6; color: #8a2f12; }
+.action-kind { display: block; margin-top: 3px; }
+.insight { box-shadow: 0 1px 2px rgba(28, 36, 34, 0.04); }
+.insight h3 { letter-spacing: -0.012em; }
+.brief { box-shadow: 0 6px 20px rgba(18, 59, 58, 0.18); }
+.brief li::marker { color: #d9a441; }
+.insights > header h2 { font-size: 17px; }
+.facts dt { text-transform: none; font-weight: 600; }

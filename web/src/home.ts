@@ -111,25 +111,27 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
         i.continuing ? h('span', { class: 'muted small' }, `week ${i.weeksRunning} in a row`) : null,
       ),
       h('h3', {}, i.title),
+      ...(i.written ? [h('p', { class: 'asking' }, i.written.asking)] : []),
       h('p', { class: 'what' }, i.what),
     );
     if (compact) {
       const open = h('button', { class: 'btn link' }, 'Show details');
       open.addEventListener('click', () => el.replaceWith(card(i)));
-      el.append(h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.action.text), open);
+      el.append(h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.written?.nextStep || i.action.text), open);
       return el;
     }
     el.append(h('div', { class: 'trend' }, sparkline(i.series.map((p) => p.n), i.kind === 'falling' ? '#2d6a8a' : '#123b3a'), h('span', { class: 'muted small' }, `${i.series.length} weeks: ${i.series.map((p) => p.n).join(', ')}`)));
     const rows = h('dl', { class: 'facts' });
     const fact = (name: string, value: Array<Node | string | null>) => rows.append(h('dt', {}, name), h('dd', {}, ...value));
     fact('Handling', [i.handling]);
-    fact('Why', [h('ul', {}, ...i.why.map((w) => h('li', {}, w)))]);
+    fact('Why', [h('ul', {}, i.written?.cause ? h('li', {}, i.written.cause) : null, ...i.why.map((w) => h('li', {}, w)))]);
     if (i.gap.text) {
-      const best = i.gap.articles[0];
-      fact('Help articles', [i.gap.text, best?.url ? ' ' : null, best?.url ? h('a', { href: best.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the article') : null]);
+      const url = i.written ? i.written.articleUrl : i.gap.articles[0]?.url;
+      const badge = i.gap.status === 'covered' ? 'Covered' : i.gap.status === 'partial' ? 'Partly covered' : i.gap.status === 'none' ? 'Gap' : null;
+      fact('Help articles', [badge ? h('span', { class: `gapbadge ${i.gap.status}` }, badge) : null, badge ? ' ' : null, i.gap.text, url ? ' ' : null, url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the article') : null]);
     }
     fact('Confidence', [h('span', { class: `conf ${i.confidence.level}` }, CONFIDENCE[i.confidence.level] ?? i.confidence.level), ` ${i.confidence.reasons.join(', ')}.`]);
-    el.append(rows, h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.action.text));
+    el.append(rows, h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.written?.nextStep || i.action.text, i.written?.nextStep ? h('span', { class: 'muted small action-kind' }, i.action.text) : null));
 
     // examples
     if (i.examples.length > 0) {

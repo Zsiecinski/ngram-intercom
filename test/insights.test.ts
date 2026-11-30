@@ -4,6 +4,7 @@ import { parseArticleUrl } from '../src/insights/articles.js';
 import { ACTIONS, buildBrief, buildInsights, eventsFor, runInsights, seedEvents } from '../src/insights/build.js';
 import { binomialUpperTail, type Conv, DEFAULT_INSIGHT_PARAMS, detect, findRepeats, impactOf, shiftWeek, windows } from '../src/insights/detect.js';
 import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/topics/themes.js';
+import { checkSentences, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
 import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
 
 const p = DEFAULT_INSIGHT_PARAMS;
@@ -151,5 +152,57 @@ describe('calendar, articles, themes', () => {
     expect(noiseFromTitle('Size chart not showing', 'issue')).toBe('request');
     expect(noiseLine('Business hours', JSON.stringify([{ phrase: 'business hours' }, { phrase: 'order 123456' }, { phrase: '[EMAIL]' }]))).toBe('Business hours | phrases: business hours');
     expect(themePayload([{ app: 'Kiwi', topics: [{ title: 'Size chart not showing', size: 12 }] }])).toBe('0\tapp: Kiwi\ttopics: Size chart not showing (12)');
+  });
+});
+
+describe('model-written insight text', () => {
+  const input: WriteInput = {
+    app: 'Kiwi', title: 'Size chart not showing', tag: 'Rising', facts: ['12 requests from 12 shops this week.'],
+    excerpts: Array.from({ length: 40 }, (_, i) => ({ lang: 'en', outcome: 'Fin resolved', text: `chart missing ${i} ${'x'.repeat(900)}` })),
+    articles: [{ title: 'Why is my chart missing?', url: 'https://help.example/a', body: 'Check the app embed is on.' }],
+  };
+
+  it('sends at most 30 excerpts of 600 characters, the facts and the article text', () => {
+    const payload = writePayload(input);
+    const lines = payload.split('\n').filter((l) => /^\[\d+\] /.test(l));
+    expect(lines.length).toBe(MAX_EXCERPTS);
+    expect(Math.max(...lines.map((l) => l.replace(/^\[\d+\] \([^)]*\) /, '').length))).toBe(MAX_EXCERPT_CHARS);
+    expect(payload).toContain('12 requests from 12 shops this week.');
+    expect(payload).toContain('Check the app embed is on.');
+  });
+
+  it('drops sentences with numbers, quotes or redaction markers and keeps the rest', () => {
+    expect(checkSentences('Merchants cannot see the chart on mobile. About 40 of them wrote in. It started after a theme update.', 2)).toEqual({ text: 'Merchants cannot see the chart on mobile. It started after a theme update.', dropped: 1 });
+    expect(checkSentences('They wrote to [EMAIL] about it.').text).toBe('');
+    expect(checkSentences('One said "it is gone".').text).toBe('');
+    expect(checkSentences('The chart vanishes ' + String.fromCharCode(0x2014) + ' only on mobile').text).toBe('The chart vanishes, only on mobile.');
+  });
+
+  it('keeps only a real article and a listed action, and falls back when nothing usable is written', () => {
+    const raw = { asking: 'Merchants cannot see the chart.', cause: '', article_verdict: 'answers' as const, article_index: 5, article_note: 'It explains the embed.', action: 'write_article' as const, next_step: 'Add a mobile section.' };
+    expect(finish(raw, input, 'm')!.article).toMatchObject({ verdict: 'does_not_answer', title: null });
+    expect(finish({ ...raw, article_index: 0 }, input, 'm')!.article).toMatchObject({ verdict: 'answers', title: 'Why is my chart missing?' });
+    expect(finish({ ...raw, asking: 'There were 12 of them.' }, input, 'm')).toBeNull();
+  });
+
+  it('writes once per insight, caches it, and replaces the article line with the verdict', async () => {
+    const db = seedDemo();
+    seedDemoTopics(db);
+    runInsights({ db, week: DEMO_WEEK, params: p, model: 'none', now: DEMO_NOW });
+    let calls = 0;
+    const write = async () => {
+      calls += 1;
+      return { asking: 'Checkout fails at the payment step.', cause: 'It follows a payment app update.', article_verdict: 'no_article' as const, article_index: -1, article_note: 'An article should cover the payment step.', action: 'report_bug' as const, next_step: 'Reproduce the failure and file it.' };
+    };
+    const first = await enrichInsights(db, DEMO_WEEK, { write, model: 'm' }, DEMO_NOW);
+    expect(first.written).toBe(calls);
+    expect(first.written).toBeGreaterThan(0);
+    runInsights({ db, week: DEMO_WEEK, params: p, model: 'none', now: DEMO_NOW });
+    const second = await enrichInsights(db, DEMO_WEEK, { write, model: 'm' }, DEMO_NOW);
+    expect(second).toMatchObject({ written: 0, cached: first.written });
+    const row = db.prepare("SELECT data_json FROM insights WHERE week = ? AND title = 'Checkout errors at payment' LIMIT 1").get(DEMO_WEEK) as { data_json: string };
+    const d = JSON.parse(row.data_json) as { written: { asking: string }; gap: { text: string; status: string } };
+    expect(d.written.asking).toBe('Checkout fails at the payment step.');
+    expect(d.gap).toMatchObject({ status: 'none', text: 'No help article is close to this. An article should cover the payment step.' });
   });
 });

@@ -39,6 +39,11 @@ export function parseArticleUrl(url: string | null | undefined): { helpCenter: s
 }
 
 /** The text that stands for an article: its title, summary and opening. */
+/** The readable text of an article, kept so the article can be read in full later. */
+export function articleBody(a: ArticleApi): string {
+  return htmlToText(a.body ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
+}
+
 export function articleText(a: ArticleApi): string {
   const body = htmlToText(a.body ?? '').replace(/\s+/g, ' ').trim();
   return [a.title ?? '', a.description ?? '', body].filter(Boolean).join('. ').slice(0, 900);
@@ -59,9 +64,9 @@ export async function syncArticles(db: Db, client: IntercomClient, embedder: Emb
   const seen = new Set<string>();
   const have = new Map((db.prepare('SELECT id, text_hash, model FROM articles').all() as Array<{ id: string; text_hash: string | null; model: string | null }>).map((r) => [r.id, r]));
   const upsert = db.prepare(
-    `INSERT INTO articles (id, app_key, help_center, locale, title, url, state, text_hash, vec, model, updated_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO articles (id, app_key, help_center, locale, title, url, state, text_hash, vec, model, updated_at, fetched_at, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET app_key = excluded.app_key, help_center = excluded.help_center, locale = excluded.locale, title = excluded.title, url = excluded.url, state = excluded.state,
-       text_hash = excluded.text_hash, vec = COALESCE(excluded.vec, articles.vec), model = COALESCE(excluded.model, articles.model), updated_at = excluded.updated_at, fetched_at = excluded.fetched_at`,
+       text_hash = excluded.text_hash, vec = COALESCE(excluded.vec, articles.vec), model = COALESCE(excluded.model, articles.model), updated_at = excluded.updated_at, fetched_at = excluded.fetched_at, body = excluded.body`,
   );
   const pending: Array<{ a: ArticleApi; text: string; hash: string; app: string | null; helpCenter: string | null; locale: string | null }> = [];
   for (let page = 1; page <= 200; page++) {
@@ -91,7 +96,7 @@ export async function syncArticles(db: Db, client: IntercomClient, embedder: Emb
     db.transaction(() => {
       for (const x of batch) {
         const j = stale.indexOf(x);
-        upsert.run(String(x.a.id), x.app, x.helpCenter, x.locale, String(x.a.title).slice(0, 300), x.a.url, x.a.state, x.hash, j >= 0 ? toInt8(vectors[j]!) : null, j >= 0 ? embedder.model : null, x.a.updated_at ?? null, now);
+        upsert.run(String(x.a.id), x.app, x.helpCenter, x.locale, String(x.a.title).slice(0, 300), x.a.url, x.a.state, x.hash, j >= 0 ? toInt8(vectors[j]!) : null, j >= 0 ? embedder.model : null, x.a.updated_at ?? null, now, articleBody(x.a));
       }
     })();
     result.embedded += stale.length;

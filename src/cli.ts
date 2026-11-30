@@ -222,6 +222,19 @@ async function insightsCommand(opts: Record<string, string>): Promise<Record<str
     const { ArticleIndex } = await import('./insights/articles.js');
     const articles = new ArticleIndex(db, DEFAULT_MODEL, params);
     out.weeks = weeks.map((week) => runInsights({ db, week, params, model: DEFAULT_MODEL, now, articles }));
+    // redacted_text mode: Claude writes the text for the newest week from redacted excerpts and
+    // reads the closest help articles. Older weeks only with --write-all.
+    if (config.insightMode === 'redacted_text' && config.anthropicApiKey && opts['no-write'] !== 'true') {
+      const { claudeWrite, enrichInsights } = await import('./insights/write.js');
+      const { loadClassifierConfig } = await import('./movers/classify.js');
+      const model = loadClassifierConfig().model;
+      const logger = createLogger(config.logLevel);
+      const written: Record<string, unknown> = {};
+      for (const week of opts['write-all'] === 'true' ? weeks : weeks.slice(-1)) written[week] = await enrichInsights(db, week, { write: claudeWrite, model, logger }, now);
+      out.written = written;
+    } else {
+      out.written = { skipped: config.insightMode !== 'redacted_text' ? 'INSIGHT_MODE is phrases_only' : !config.anthropicApiKey ? 'ANTHROPIC_API_KEY is not set' : 'turned off for this run' };
+    }
     out.seconds = Math.round((Date.now() - t0) / 1000);
     out.rssMb = Math.round(process.memoryUsage().rss / 1048576);
     return out;
@@ -244,7 +257,7 @@ async function pipelineCommand(opts: Record<string, string>): Promise<Record<str
     const t0 = Date.now();
     try {
       const out = await run(opts);
-      steps[step] = { ok: true, seconds: Math.round((Date.now() - t0) / 1000), rssMb: Math.round(process.memoryUsage().rss / 1048576), ...(step === 'insights' ? { weeks: out.weeks, articles: out.articles } : { embedded: out.embedded, placed: out.placed, movedOutOfCorpus: out.movedOutOfCorpus }) };
+      steps[step] = { ok: true, seconds: Math.round((Date.now() - t0) / 1000), rssMb: Math.round(process.memoryUsage().rss / 1048576), ...(step === 'insights' ? { weeks: out.weeks, articles: out.articles, written: out.written } : { embedded: out.embedded, placed: out.placed, movedOutOfCorpus: out.movedOutOfCorpus }) };
     } catch (err) {
       failed = true;
       steps[step] = { ok: false, seconds: Math.round((Date.now() - t0) / 1000), error: err instanceof Error ? (err.name + ': ' + err.message).slice(0, 300) : 'unknown error' };
@@ -264,7 +277,7 @@ async function pipelineCommand(opts: Record<string, string>): Promise<Record<str
 async function backtestCommand(opts: Record<string, string>): Promise<string> {
   const config = loadConfig(process.env, { requireSecrets: false });
   const count = Math.max(1, Number(opts.weeks ?? 8) || 8);
-  await insightsCommand({ ...opts, weeks: String(count), 'no-articles': 'true' });
+  await insightsCommand({ ...opts, weeks: String(count), 'no-articles': 'true', 'write-all': 'true' });
   const { loadInsightParams, shiftWeek } = await import('./insights/detect.js');
   const { lastCompleteWeek } = await import('./query/engine.js');
   const p = loadInsightParams();

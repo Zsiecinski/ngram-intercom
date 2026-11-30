@@ -70,6 +70,8 @@ export interface InsightData {
   weekIds: string[];
   windowIds: string[];
   weeksRunning: number;
+  /** Model-written text, present in redacted_text mode. */
+  written?: import('./write.js').Written;
 }
 
 export interface StoredInsight {

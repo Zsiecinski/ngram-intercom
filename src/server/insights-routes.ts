@@ -71,6 +71,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         numbers: { week: d.numbers.week.n, shops: d.numbers.week.shops, expected: d.numbers.expected, window: d.numbers.window.n, windowWeeks: d.numbers.windowWeeks, small: d.numbers.small },
         series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,
         theme: d.theme, lang: d.lang, level: d.level, topics: d.topics.slice(0, 5), examples,
+        written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url } : null,
         feedback: fb ? { useful: fb.useful === 1, reason: fb.reason } : null,
       };
     };
