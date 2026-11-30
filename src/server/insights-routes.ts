@@ -128,6 +128,21 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       return { perWeek: Number((row.n / params.handlingWeeks).toFixed(1)), finRate: row.fin > 0 ? row.esc / row.fin : null };
     };
 
+    app.post('/api/insights/expected', async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const week = String(b.week ?? '');
+      const key = String(b.key ?? '');
+      if (b.expected === false) {
+        db.prepare('DELETE FROM insight_expected WHERE key = ?').run(key);
+        return { expected: false };
+      }
+      const row = WEEK_RE.test(week) ? (db.prepare('SELECT app_key, title, data_json FROM insights WHERE week = ? AND key = ?').get(week, key) as { app_key: string; title: string; data_json: string } | undefined) : undefined;
+      if (!row) throw new HttpError(404, 'Insight not found');
+      if ((JSON.parse(row.data_json) as InsightData).level === 'app') throw new HttpError(400, 'A volume change cannot be marked as expected');
+      db.prepare('INSERT INTO insight_expected (key, app_key, title, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET title = excluded.title').run(key, row.app_key, row.title, ctx.now());
+      return { expected: true };
+    });
+
     app.post('/api/insights/handled', async (req) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const week = String(b.week ?? '');
@@ -186,8 +201,10 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       // Handled insights leave the lists for 12 weeks and are tracked separately.
       const handledRows = (db.prepare('SELECT key, app_key, title, tag, week, snapshot_json FROM insight_handled WHERE week <= ? AND week >= ?').all(week, shiftWeek(week, -12)) as Array<{ key: string; app_key: string; title: string; tag: string; week: string; snapshot_json: string }>).filter((x) => appKey === 'all' || x.app_key === appKey);
       const isHandled = new Set(handledRows.map((x) => x.key));
-      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor && !muted(r) && !isHandled.has(r.key));
-      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor && !muted(r)) && !isHandled.has(r.key));
+      // Marked as expected: by design, so not flagged again until the mark is removed.
+      const isExpected = new Set((db.prepare('SELECT key FROM insight_expected').all() as Array<{ key: string }>).map((x) => x.key));
+      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor && !muted(r) && !isHandled.has(r.key) && !isExpected.has(r.key));
+      const hidden = rows.filter((r) => (!(r.status === 'shown' && r.shops >= floor && !muted(r)) || isExpected.has(r.key)) && !isHandled.has(r.key));
       const briefRow = db.prepare('SELECT data_json FROM briefs WHERE week = ? AND app_key = ?').get(week, appKey) as { data_json: string } | undefined;
       const computed = (db.prepare('SELECT MAX(created_at) AS at FROM insights WHERE week = ?').get(week) as { at: number | null }).at;
       const apps = (db.prepare(`SELECT app_key AS app, COUNT(*) AS n FROM conversations WHERE ${CORPUS} AND week = ? GROUP BY app_key ORDER BY n DESC`).all(week) as Array<{ app: string; n: number }>).map((r) => r.app);
@@ -200,7 +217,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         brief: briefRow ? (JSON.parse(briefRow.data_json) as Brief) : null,
         insights: visible.filter((r) => r.continuing === 0).map((r) => present(r, feedback)),
         continuing: visible.filter((r) => r.continuing === 1).map((r) => present(r, feedback)),
-        hidden: hidden.map((r) => ({ key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: r.status === 'hidden' ? (r.reason ?? 'hidden') : muted(r) ? `you marked it not useful ${past.get(r.key)!.no} times` : `fewer than ${floor} shops (shown on the app tab)` })),
+        hidden: hidden.map((r) => ({ expected: isExpected.has(r.key), key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: isExpected.has(r.key) ? 'you marked it as expected' : r.status === 'hidden' ? (r.reason ?? 'hidden') : muted(r) ? `you marked it not useful ${past.get(r.key)!.no} times` : `fewer than ${floor} shops (shown on the app tab)` })),
         handled: handledRows.map((x) => ({ key: x.key, app: x.app_key, title: x.title, tag: x.tag, markedWeek: x.week, weeksSince: Math.round((Date.parse(week) - Date.parse(x.week)) / (7 * 86400_000)), then: JSON.parse(x.snapshot_json) as { perWeek: number; finRate: number | null }, now: x.week < week ? measureGroup(x.key, week) : null })),
         feedbackReasons: FEEDBACK_REASONS,
         events: db.prepare('SELECT date, COALESCE(end_date, date) AS endDate, label FROM events WHERE date <= ? AND COALESCE(end_date, date) >= ? ORDER BY date').all(shiftWeek(week, 1), week),

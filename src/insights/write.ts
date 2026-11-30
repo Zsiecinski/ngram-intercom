@@ -343,7 +343,8 @@ export const claudeBrief: BriefFn = async (input, model) => {
 /** Rewrites the stored briefs of one week. A brief keeps its template bullets if fewer than 3 written ones pass the check. */
 export async function enrichBriefs(db: Db, week: string, opts: { write: BriefFn; model: string; logger?: Logger }, now: number): Promise<{ written: number; cached: number; kept: number; bulletsDropped: number }> {
   const briefs = db.prepare('SELECT app_key, data_json FROM briefs WHERE week = ?').all(week) as Array<{ app_key: string; data_json: string }>;
-  const rows = db.prepare("SELECT app_key, shops, title, data_json FROM insights WHERE week = ? AND status = 'shown' ORDER BY impact DESC").all(week) as Array<{ app_key: string; shops: number; title: string; data_json: string }>;
+  const expected = new Set((db.prepare('SELECT key FROM insight_expected').all() as Array<{ key: string }>).map((x) => x.key));
+  const rows = (db.prepare("SELECT key, app_key, shops, title, data_json FROM insights WHERE week = ? AND status = 'shown' ORDER BY impact DESC").all(week) as Array<{ key: string; app_key: string; shops: number; title: string; data_json: string }>).filter((r) => !expected.has(r.key));
   const appNames = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
   const cacheGet = db.prepare('SELECT data_json FROM insight_texts WHERE cache_key = ?');
   const cachePut = db.prepare('INSERT INTO insight_texts (cache_key, data_json, created_at) VALUES (?, ?, ?) ON CONFLICT (cache_key) DO UPDATE SET data_json = excluded.data_json, created_at = excluded.created_at');

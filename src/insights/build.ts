@@ -410,7 +410,8 @@ export function buildBrief(db: Db, week: string, app: string, insights: StoredIn
   const appNames = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
   const scope = app === 'all' ? 'all apps' : (appNames.get(app) ?? app);
   const floor = app === 'all' ? p.floorAll : p.floorApp;
-  const mine = insights.filter((i) => i.status === 'shown' && i.shops >= floor && (app === 'all' || i.app === app));
+  const expected = new Set((db.prepare('SELECT key FROM insight_expected').all() as Array<{ key: string }>).map((x) => x.key));
+  const mine = insights.filter((i) => i.status === 'shown' && i.shops >= floor && (app === 'all' || i.app === app) && !expected.has(i.key));
   const bullets: string[] = [];
 
   const change = mean > 0 ? (now.n - mean) / mean : null;

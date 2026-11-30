@@ -246,7 +246,12 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
       await api.handled({ week: feed.week, key: i.key, handled: true });
       shell.go(location.pathname + location.search, true);
     });
-    el.append(h('div', { class: 'insight-actions' }, chart, convs, done, useful, notUseful, reasons, note));
+    const byDesign = i.level === 'app' ? null : h('button', { class: 'btn', 'data-testid': 'expected', title: 'This is how it is meant to work. Stop flagging it. You can undo this under Hidden as noise.' }, 'Expected');
+    byDesign?.addEventListener('click', async () => {
+      await api.expected({ week: feed.week, key: i.key, expected: true });
+      shell.go(location.pathname + location.search, true);
+    });
+    el.append(h('div', { class: 'insight-actions' }, chart, convs, done, byDesign, useful, notUseful, reasons, note));
     return el;
   };
 
@@ -312,7 +317,14 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   // ---- collapsed: hidden as noise, raw phrase table ----
   const hidden = h('details', { class: 'tool', 'data-testid': 'hidden-insights' }, h('summary', {}, `Hidden as noise (${feed.hidden.length})`));
   const hiddenBody = h('div', { class: 'body' }, h('div', { class: 'muted small' }, 'Changes that were detected but not shown, and why.'));
-  for (const x of feed.hidden) hiddenBody.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, `${x.tag}: ${x.title}`, isAll ? h('span', { class: 'muted small' }, ` ${appName(x.app)}`) : null), h('span', { class: 'muted small' }, `${x.reason}, ${num(x.shops)} shops`)));
+  for (const x of feed.hidden) {
+    const undo = x.expected ? h('button', { class: 'btn link', 'data-testid': 'expected-undo' }, 'Flag it again') : null;
+    undo?.addEventListener('click', async () => {
+      await api.expected({ week: feed.week, key: x.key, expected: false });
+      shell.go(location.pathname + location.search, true);
+    });
+    hiddenBody.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, `${x.tag}: ${x.title}`, isAll ? h('span', { class: 'muted small' }, ` ${appName(x.app)}`) : null), h('span', { class: 'muted small' }, `${x.reason}, ${num(x.shops)} shops`), undo));
+  }
   if (feed.hidden.length === 0) hiddenBody.append(h('div', { class: 'empty' }, 'Nothing was hidden.'));
   hidden.append(hiddenBody);
 

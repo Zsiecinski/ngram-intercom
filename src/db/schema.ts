@@ -467,6 +467,15 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (week, key)
   ) WITHOUT ROWID;
   `,
+  // 12: insights marked as expected ("this is by design"): never flagged again until undone
+  `
+  CREATE TABLE insight_expected (
+    key TEXT PRIMARY KEY,
+    app_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {

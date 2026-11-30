@@ -465,3 +465,11 @@ fixed. The ones that change behaviour:
 - **Topics first seen by the hourly watch** are flagged again by the nightly job with the model.
 - **An app with fewer than 3 help articles** reports "not checked" instead of a false gap.
 - **Files created by the services are not world-readable** (`UMask=0027`; the database is 640).
+
+## "Expected" mark (2026-11-30)
+
+Some flagged things are by design: exports have to be done by a person, so Fin handing most of
+them off is correct. A card can be marked **Expected**. It then leaves the lists, the brief and
+the Monday mail for good, and is listed under "Hidden as noise" with a "Flag it again" button.
+Unlike Handled (12 weeks, tracks then against now) and Not useful (lowers rank), it is permanent
+and says the true thing. Volume cards cannot be marked.

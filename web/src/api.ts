@@ -165,7 +165,7 @@ export interface InsightFeed {
   brief: { conversations: number; shops: number; bullets: string[]; written?: string[]; perApp: Array<{ app: string; name: string; conversations: number; change: number | null; top: string | null }> } | null;
   insights: Insight[];
   continuing: Insight[];
-  hidden: Array<{ key: string; app: string; title: string; tag: string; shops: number; reason: string }>;
+  hidden: Array<{ expected: boolean; key: string; app: string; title: string; tag: string; shops: number; reason: string }>;
   handled: Array<{ key: string; app: string; title: string; tag: string; markedWeek: string; weeksSince: number; then: { perWeek: number; finRate: number | null }; now: { perWeek: number; finRate: number | null } | null }>;
   feedbackReasons: string[];
   events: Array<{ date: string; endDate: string; label: string }>;
@@ -236,6 +236,7 @@ export const api = {
   feedback: (body: { week: string; key: string; useful: boolean | null; reason?: string | null }) => request<{ feedback: Insight['feedback'] }>('POST', '/api/insights/feedback', body),
   saveDraft: (body: { week: string; key: string }) => request<{ article: { id: string; url: string | null }; existing: boolean }>('POST', '/api/insights/draft-article', body),
   ask: (body: { q: string; app: string }) => request<{ question: string; answer: string; matched: number; facts: string[]; conversations: Array<{ date: string; app: string; lang: string; segment: string; snippet: string; intercomUrl: string }> }>('POST', '/api/ask', body),
+  expected: (body: { week: string; key: string; expected: boolean }) => request<{ expected: boolean }>('POST', '/api/insights/expected', body),
   handled: (body: { week: string; key: string; handled: boolean }) => request<{ handled: boolean }>('POST', '/api/insights/handled', body),
   groupList: (p: { app?: string }) => request<GroupList>('GET', `/api/groups${qs(p)}`),
   groupSeries: (query: string) => request<GroupSeries>('GET', `/api/groups/series${query}`),

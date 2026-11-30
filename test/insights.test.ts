@@ -284,6 +284,16 @@ describe('feedback', () => {
     expect(failureMail(db, 'ngram-sync.service', { to: 'a@example.com', from: 'b@example.com', smtpUrl: '', publicUrl: '' }).subject).toBe('ngram: ngram-sync.service failed');
     await post({ week: DEMO_WEEK, key: target, handled: false });
     expect((await get(DEMO_WEEK)).handled).toEqual([]);
+    // Marked as expected: gone from the lists and the mail until undone, in every later week too.
+    const mark = (expected: boolean) => app.inject({ method: 'POST', url: '/api/insights/expected', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ week: DEMO_WEEK, key: target, expected }) });
+    const title = ((await app.inject({ url: `/api/insights?week=${DEMO_WEEK}&app=kiwi` })).json() as { insights: Array<{ key: string; title: string }> }).insights.find((i) => i.key === target)!.title;
+    expect((await mark(true)).statusCode).toBe(200);
+    const gone = (await app.inject({ url: `/api/insights?week=${DEMO_WEEK}&app=kiwi` })).json() as { insights: Array<{ key: string }>; hidden: Array<{ key: string; reason: string; expected: boolean }> };
+    expect(gone.insights.map((i) => i.key)).not.toContain(target);
+    expect(gone.hidden.find((x) => x.key === target)).toMatchObject({ expected: true, reason: 'you marked it as expected' });
+    expect(briefMail(db, DEMO_WEEK, { to: 'a@example.com', from: 'b@example.com', smtpUrl: '', publicUrl: '' })!.text).not.toContain(`- ${title} (Kiwi`);
+    await mark(false);
+    expect(((await app.inject({ url: `/api/insights?week=${DEMO_WEEK}&app=kiwi` })).json() as { insights: Array<{ key: string }> }).insights.map((i) => i.key)).toContain(target);
     await app.close();
   }, 30000);
 });
