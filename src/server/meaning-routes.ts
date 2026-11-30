@@ -11,7 +11,7 @@ import { HttpError, type RouteModule } from './app.js';
 type Query = Record<string, string | undefined>;
 
 /** A request counts as a match at this similarity to the query (both mean-centred). */
-export const MEANING_MIN_SIM = 0.5;
+export const MEANING_MIN_SIM = 0.4;
 
 interface Stored {
   id: string;

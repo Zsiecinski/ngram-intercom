@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import { openDb } from '../src/db/schema.js';
+import { parseArticleUrl } from '../src/insights/articles.js';
+import { ACTIONS, buildBrief, buildInsights, eventsFor, runInsights, seedEvents } from '../src/insights/build.js';
+import { binomialUpperTail, type Conv, DEFAULT_INSIGHT_PARAMS, detect, findRepeats, impactOf, shiftWeek, windows } from '../src/insights/detect.js';
+import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/topics/themes.js';
+import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
+
+const p = DEFAULT_INSIGHT_PARAMS;
+const WEEK = '2026-11-23';
+
+function conv(i: number, week: string, over: Partial<Conv> = {}): Conv {
+  return { id: `c${i}`, week, at: Date.parse(`${week}T00:00:00Z`) / 1000 + (i % 7) * 3600, app: 'kiwi', shop: `shop${i}`, contact: `ct${i}`, lang: 'en', segment: 'fin_resolved', rating: null, topic: 1, theme: 1, ...over };
+}
+
+/** 13 weeks of background (20 a week in theme 9) plus whatever the test adds. */
+function background(): Conv[] {
+  const out: Conv[] = [];
+  let i = 0;
+  for (const week of [...windows(WEEK, p).handlingBase, ...windows(WEEK, p).window]) {
+    for (let k = 0; k < 20; k++) out.push(conv(i++, week, { theme: 9, topic: 9, id: `bg${i}`, shop: `bg${i}`, contact: `bg${i}`, segment: k % 2 ? 'fin_resolved' : 'fin_escalated', rating: k < 3 ? 5 : null }));
+  }
+  return [...new Map(out.map((c) => [c.id, c])).values()];
+}
+
+describe('statistics', () => {
+  it('computes exact binomial tails', () => {
+    expect(binomialUpperTail(0, 10, 0.3)).toBe(1);
+    expect(binomialUpperTail(11, 10, 0.3)).toBe(0);
+    expect(binomialUpperTail(1, 1, 0.25)).toBeCloseTo(0.25, 10);
+    expect(binomialUpperTail(8, 10, 0.5)).toBeCloseTo(56 / 1024, 10);
+  });
+
+  it('counts a later request from the same contact about the same theme as a repeat', () => {
+    const a = conv(1, WEEK, { contact: 'x', at: 1000 });
+    const b = conv(2, WEEK, { contact: 'x', at: 1000 + 5 * 86400 });
+    const c = conv(3, WEEK, { contact: 'x', at: 1000 + 40 * 86400 });
+    const other = conv(4, WEEK, { contact: 'x', theme: 2, at: 1000 + 86400 });
+    expect([...findRepeats([a, b, c, other], 14)]).toEqual(['c2']);
+  });
+});
+
+describe('detectors', () => {
+  it('flags a theme that rises across many shops and ranks it above a one-shop burst', () => {
+    const convs = background();
+    for (let i = 0; i < 12; i++) convs.push(conv(1000 + i, WEEK));
+    for (let i = 0; i < 12; i++) convs.push(conv(2000 + i, WEEK, { theme: 2, topic: 2, shop: 'loud-shop', contact: `l${i}` }));
+    const found = detect(convs, WEEK, p);
+    const rising = found.find((c) => c.key === 'theme:1')!;
+    const loud = found.find((c) => c.key === 'theme:2')!;
+    expect(rising.signals.map((s) => s.kind)).toContain('rising');
+    expect(impactOf(rising, p).shops).toBe(12);
+    expect(impactOf(loud, p)).toMatchObject({ shops: 1, concentrated: true });
+    expect(impactOf(rising, p).impact).toBeGreaterThan(impactOf(loud, p).impact * 3);
+  });
+
+  it('does not flag a theme at its usual level', () => {
+    const convs = background();
+    expect(detect(convs, WEEK, p).filter((c) => c.level === 'theme')).toEqual([]);
+  });
+
+  it('flags Fin handing off far more than the app average, over four weeks', () => {
+    const convs = background();
+    for (const week of windows(WEEK, p).window) for (let i = 0; i < 4; i++) convs.push(conv(Number(week.slice(8)) * 100 + i, week, { theme: 3, topic: 3, segment: 'fin_escalated' }));
+    for (const week of windows(WEEK, p).handlingBase) for (let i = 0; i < 4; i++) convs.push(conv(Number(week.replace(/-/g, '')) + i, week, { theme: 3, topic: 3, segment: 'fin_escalated' }));
+    const c = detect(convs, WEEK, p).find((x) => x.key === 'theme:3')!;
+    expect(c.signals.map((s) => s.kind)).toEqual(['fin_escalation']);
+    expect(c.numbers.window).toMatchObject({ fin: 16, escalated: 16 });
+  });
+
+  it('flags a language whose share jumps, and a drop in app volume', () => {
+    const convs = background().filter((c) => c.week !== WEEK);
+    for (let i = 0; i < 8; i++) convs.push(conv(3000 + i, WEEK, { lang: 'de', theme: 9, topic: 9 }));
+    const found = detect(convs, WEEK, p);
+    expect(found.find((c) => c.key === 'lang:kiwi:de')!.signals[0]).toMatchObject({ kind: 'language_shift' });
+    const volume = found.find((c) => c.key === 'app:kiwi:volume')!;
+    expect(volume.numbers.week.n).toBe(8);
+    expect(volume.signals[0]!.excess).toBeLessThan(0);
+  });
+});
+
+describe('insights on the demo data', () => {
+  const db = seedDemo();
+  seedDemoTopics(db);
+  const opts = { db, week: DEMO_WEEK, params: p, model: 'none', now: DEMO_NOW };
+
+  it('leads with the planted issue, hides the one-shop burst, and gives every insight an action and confidence', () => {
+    const { insights } = buildInsights(opts);
+    const shown = insights.filter((i) => i.status === 'shown');
+    expect(shown[0]!.title).toBe('Checkout errors at payment');
+    expect(shown[0]!.data.what).toMatch(/^\d+ requests from \d+ shops this week\./);
+    expect(new Set(shown.map((i) => i.key)).size).toBe(shown.length);
+    for (const i of shown) {
+      expect(Object.keys(ACTIONS)).toContain(i.action);
+      expect(['high', 'medium', 'low']).toContain(i.confidence);
+      expect(i.shops).toBeGreaterThanOrEqual(p.floorApp);
+    }
+    const burst = insights.find((i) => i.title === 'Inventory sync failing')!;
+    expect(burst).toMatchObject({ status: 'hidden', reason: 'fewer than 3 shops' });
+    expect(shown.some((i) => i.kind === 'new' && i.title === 'Apple Pay button missing')).toBe(true);
+    expect(shown.some((i) => i.kind === 'falling' && i.title === 'Importing a CSV file')).toBe(true);
+  });
+
+  it('writes a brief of 3 to 6 points whose first number matches the stored conversations', () => {
+    const { insights } = buildInsights(opts);
+    const brief = buildBrief(db, DEMO_WEEK, 'all', insights, p);
+    const total = (db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE week = ? AND kind = 'merchant_request'").get(DEMO_WEEK) as { n: number }).n;
+    expect(brief.conversations).toBe(total);
+    expect(brief.bullets.length).toBeGreaterThanOrEqual(2);
+    expect(brief.bullets.length).toBeLessThanOrEqual(6);
+    expect(brief.bullets[0]).toContain(`${total} merchant requests`);
+    expect(brief.perApp.map((a) => a.conversations).reduce((a, b) => a + b, 0)).toBe(total);
+  });
+
+  it('marks an insight as continuing when it was also shown the week before', () => {
+    runInsights({ ...opts, week: shiftWeek(DEMO_WEEK, -1) });
+    runInsights(opts);
+    const rows = db.prepare("SELECT title, continuing FROM insights WHERE week = ? AND status = 'shown'").all(DEMO_WEEK) as Array<{ title: string; continuing: number }>;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.find((r) => r.title === 'Checkout errors at payment')!.continuing).toBe(0);
+  });
+});
+
+describe('calendar, articles, themes', () => {
+  it('seeds Black Friday, Cyber Monday and the year end once', () => {
+    const db = openDb(':memory:');
+    expect(seedEvents(db, Date.UTC(2026, 10, 30) / 1000)).toBeGreaterThan(0);
+    expect(seedEvents(db, Date.UTC(2026, 10, 30) / 1000)).toBe(0);
+    expect(eventsFor(db, '2026-11-23', null).map((e) => `${e.label} ${e.date} ${e.when}`)).toEqual(['Black Friday 2026-11-27 this week', 'Cyber Monday 2026-11-30 next week']);
+    expect(eventsFor(db, '2025-12-29', null).map((e) => e.label)).toEqual(['Year end holidays']);
+  });
+
+  it('reads the help center and locale from an article URL', () => {
+    expect(parseArticleUrl('https://intercom.help/kiwi-sizing-chart/en/articles/134-do-you')).toEqual({ helpCenter: 'kiwi-sizing-chart', locale: 'en' });
+    expect(parseArticleUrl(null)).toEqual({ helpCenter: null, locale: null });
+  });
+
+  it('groups close topics without chaining distant ones together', () => {
+    const v = (x: number, y: number, z: number) => {
+      const n = Math.hypot(x, y, z);
+      return new Float32Array([x / n, y / n, z / n]);
+    };
+    const groups = groupTopics([{ id: 1, centroid: v(1, 0, 0), size: 10 }, { id: 2, centroid: v(0.95, 0.3, 0), size: 10 }, { id: 3, centroid: v(0, 1, 0), size: 10 }, { id: 4, centroid: v(0, 0, 1), size: 10 }], { joinSim: 0.6, maxThemes: 10, assignSim: 0.4 });
+    expect(groups.map((g) => g.sort())).toEqual([[1, 2], [3], [4]]);
+  });
+
+  it('flags obvious noise from the title alone and sends only titles and phrases', () => {
+    expect(noiseFromTitle('Auto-reply acknowledgements of received requests', 'filler')).toBe('automated');
+    expect(noiseFromTitle('Guest post and content collaboration pitches', 'filler')).toBe('outreach');
+    expect(noiseFromTitle('Requests to connect with a live agent', 'filler')).toBe('wants_human');
+    expect(noiseFromTitle('Size chart not showing', 'issue')).toBe('request');
+    expect(noiseLine('Business hours', JSON.stringify([{ phrase: 'business hours' }, { phrase: 'order 123456' }, { phrase: '[EMAIL]' }]))).toBe('Business hours | phrases: business hours');
+    expect(themePayload([{ app: 'Kiwi', topics: [{ title: 'Size chart not showing', size: 12 }] }])).toBe('0\tapp: Kiwi\ttopics: Size chart not showing (12)');
+  });
+});

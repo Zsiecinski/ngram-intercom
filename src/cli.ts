@@ -230,6 +230,69 @@ async function insightsCommand(opts: Record<string, string>): Promise<Record<str
   }
 }
 
+/**
+ * The steps after the sync and the phrase feed: topics (embed, place, name, flag, themes), then
+ * insights (help articles, detectors, insights, brief). Each step is timed; a failed step is
+ * recorded and the next one still runs on what is stored.
+ */
+async function pipelineCommand(opts: Record<string, string>): Promise<Record<string, unknown>> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const steps: Record<string, unknown> = {};
+  const started = Math.floor(Date.now() / 1000);
+  let failed = false;
+  for (const [step, run] of [['topics', topicsCommand], ['insights', insightsCommand]] as const) {
+    const t0 = Date.now();
+    try {
+      const out = await run(opts);
+      steps[step] = { ok: true, seconds: Math.round((Date.now() - t0) / 1000), rssMb: Math.round(process.memoryUsage().rss / 1048576), ...(step === 'insights' ? { weeks: out.weeks, articles: out.articles } : { embedded: out.embedded, placed: out.placed, movedOutOfCorpus: out.movedOutOfCorpus }) };
+    } catch (err) {
+      failed = true;
+      steps[step] = { ok: false, seconds: Math.round((Date.now() - t0) / 1000), error: err instanceof Error ? (err.name + ': ' + err.message).slice(0, 300) : 'unknown error' };
+    }
+  }
+  // Recorded as a run so the web app drops its cache and the status page shows durations.
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    db.prepare('INSERT INTO sync_runs (kind, started_at, finished_at, status, stats_json) VALUES (?, ?, ?, ?, ?)').run('insights', started, Math.floor(Date.now() / 1000), failed ? 'partial' : 'ok', JSON.stringify({ steps, seconds: Math.floor(Date.now() / 1000) - started }));
+  } finally {
+    db.close();
+  }
+  return { steps };
+}
+
+/** Scores the last N complete weeks, oldest first, and prints the top insights of each as Markdown or CSV. */
+async function backtestCommand(opts: Record<string, string>): Promise<string> {
+  const config = loadConfig(process.env, { requireSecrets: false });
+  const count = Math.max(1, Number(opts.weeks ?? 8) || 8);
+  await insightsCommand({ ...opts, weeks: String(count), 'no-articles': 'true' });
+  const { loadInsightParams, shiftWeek } = await import('./insights/detect.js');
+  const { lastCompleteWeek } = await import('./query/engine.js');
+  const p = loadInsightParams();
+  const db = openDb(dbPath(config.dataDir));
+  try {
+    const last = opts.week ?? lastCompleteWeek(Math.floor(Date.now() / 1000));
+    const names = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
+    const top = Number(opts.top ?? 5) || 5;
+    const lines: string[] = [];
+    const csv: string[] = ['week,rank,key,app,kind,shops,confidence,title,real'];
+    for (let i = count - 1; i >= 0; i--) {
+      const week = shiftWeek(last, -i);
+      const rows = db.prepare("SELECT app_key, key, kind, impact, shops, confidence, action, continuing, title, data_json FROM insights WHERE week = ? AND status = 'shown' AND shops >= ? ORDER BY impact DESC").all(week, p.floorApp) as Array<{ app_key: string; key: string; kind: string; impact: number; shops: number; confidence: string; action: string; continuing: number; title: string; data_json: string }>;
+      const total = (db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE deleted = 0 AND excluded IS NULL AND merchant_msg_count > 0 AND kind = 'merchant_request' AND week = ?").get(week) as { n: number }).n;
+      lines.push('## Week of ' + week, '', total + ' merchant requests. ' + rows.length + ' insights shown, ' + rows.filter((r) => r.shops >= p.floorAll).length + ' of them with ' + p.floorAll + ' or more shops. Top ' + Math.min(top, rows.length) + ':', '');
+      rows.slice(0, top).forEach((r, j) => {
+        const d = JSON.parse(r.data_json) as { tag: string; what: string; gap: { text: string }; action: { text: string } };
+        lines.push((j + 1) + '. **' + d.tag + ': ' + r.title + '** (' + (names.get(r.app_key) ?? r.app_key) + ', ' + r.shops + ' shops, ' + r.confidence + ' confidence' + (r.continuing ? ', continuing' : '') + ')', '   ' + d.what, ...(d.gap.text ? ['   ' + d.gap.text] : []), '   Suggested: ' + d.action.text, '');
+        csv.push([week, j + 1, r.key, r.app_key, r.kind, r.shops, r.confidence, '"' + r.title.replace(/"/g, '""') + '"', ''].join(','));
+      });
+      if (rows.length === 0) lines.push('Nothing passed the thresholds.', '');
+    }
+    return opts.format === 'csv' ? csv.join('\n') : lines.join('\n');
+  } finally {
+    db.close();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const name = argv[0];
   const opts = flags(argv.slice(1));
@@ -257,7 +320,10 @@ async function main(argv: string[]): Promise<number> {
     console.log(JSON.stringify(report, null, 2));
     deps.db.close();
     // The nightly timer passes --then-movers: the feed is scored even when a few conversations failed.
-    if (opts['then-movers'] === 'true' && !report.interrupted) console.log(JSON.stringify(await moversCommand(opts), null, 2));
+    if (opts['then-movers'] === 'true' && !report.interrupted) {
+      console.log(JSON.stringify(await moversCommand(opts), null, 2));
+      console.log(JSON.stringify(await pipelineCommand(opts), null, 2));
+    }
     return report.interrupted ? 3 : (report.failedConversations as unknown[]).length > 0 ? 1 : 0;
   }
 
@@ -365,6 +431,16 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'pipeline') {
+    console.log(JSON.stringify(await pipelineCommand(opts), null, 2));
+    return 0;
+  }
+
+  if (name === 'backtest') {
+    console.log(await backtestCommand(opts));
+    return 0;
+  }
+
   if (name === 'insights') {
     console.log(JSON.stringify(await insightsCommand(opts), null, 2));
     return 0;
@@ -401,6 +477,8 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
     console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics and themes, name them (--refit --refit-themes --no-name --rename --reflag)`);
+    console.error(`  ${'pipeline'.padEnd(18)} the nightly steps after the sync: topics, then insights, each timed`);
+    console.error(`  ${'backtest'.padEnd(18)} score the last N complete weeks and print their top insights (--weeks=8 --top=5 --format=csv)`);
     console.error(`  ${'insights'.padEnd(18)} refresh help articles, detect what changed, write insights and the brief (--week=YYYY-MM-DD --weeks=8 --no-articles)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;

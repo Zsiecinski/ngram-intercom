@@ -20,7 +20,7 @@ export const TAGS: Record<SignalKind, string> = {
 /** The fixed list of suggested actions. An insight gets exactly one. */
 export const ACTIONS = {
   write_article: 'Write a help article for this.',
-  improve_article: 'Review the help article and what Fin answers: an article exists, but merchants still need a person.',
+  improve_article: 'Check that the help article and Fin actually answer this: an article exists, but the requests keep coming.',
   translate_article: 'Add this to the help center in the language merchants are writing in.',
   report_bug: 'Raise it with engineering as a possible bug.',
   check_billing: 'Check for a billing or plan change behind this.',
