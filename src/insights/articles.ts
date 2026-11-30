@@ -110,7 +110,10 @@ export interface GapArticle {
   title: string;
   url: string | null;
   locale: string | null;
+  /** Mean similarity of the requests that landed on this article. */
   similarity: number;
+  /** How many of the requests are closest to this article. */
+  requests: number;
 }
 
 export interface GapResult {
@@ -118,7 +121,11 @@ export interface GapResult {
   articles: GapArticle[];
   /** Locales the app's help center has articles in. */
   locales: string[];
+  /** Articles compared against. */
   checked: number;
+  /** Share of the requests that have an article nearby. */
+  coverage: number;
+  requests: number;
 }
 
 interface StoredArticle {
@@ -162,24 +169,48 @@ export class ArticleIndex {
     return this.byApp.get(app)?.length ?? 0;
   }
 
-  /** Compares the mean of the requests' vectors with every article of the app. */
+  /**
+   * Each request looks for its own closest article. The share of requests that find one nearby
+   * says how well the topic is covered, and the article most of them land on is the one shown.
+   * Comparing request by request copes with a theme that mixes several questions, where a
+   * single averaged vector matches nothing well.
+   */
   check(app: string, requestVectors: Vec[]): GapResult {
     const articles = this.byApp.get(app) ?? [];
-    const locales = [...new Set(articles.map((a) => a.locale).filter((l): l is string => !!l))].sort();
-    if (articles.length === 0 || requestVectors.length === 0) return { status: 'unchecked', articles: [], locales, checked: articles.length };
+    const locales = [...new Set(articles.map((x) => x.locale).filter((l): l is string => !!l))].sort();
+    if (articles.length === 0 || requestVectors.length === 0) return { status: 'unchecked', articles: [], locales, checked: articles.length, coverage: 0, requests: requestVectors.length };
     const appMean = this.requestMean.get(app);
-    const mean = meanOf(requestVectors);
-    const q = normalize(appMean ? minus(mean, appMean) : mean);
-    const scored = articles
-      .map((a) => {
-        let s = 0;
-        for (let i = 0; i < q.length; i++) s += q[i]! * a.vec[i]!;
-        return { title: a.title, url: a.url, locale: a.locale, similarity: Number(s.toFixed(3)) };
-      })
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, 3);
-    const best = scored[0]!.similarity;
-    return { status: best >= this.p.gap.covered ? 'covered' : best >= this.p.gap.partial ? 'partial' : 'none', articles: scored, locales, checked: articles.length };
+    const votes = new Map<number, { n: number; sum: number }>();
+    let near = 0;
+    for (const raw of requestVectors) {
+      const q = normalize(appMean ? minus(raw, appMean) : raw);
+      let best = -2;
+      let at = -1;
+      for (let j = 0; j < articles.length; j++) {
+        const v = articles[j]!.vec;
+        let d = 0;
+        for (let i = 0; i < q.length; i++) d += q[i]! * v[i]!;
+        if (d > best) {
+          best = d;
+          at = j;
+        }
+      }
+      if (best < this.p.gap.near) continue;
+      near += 1;
+      const e = votes.get(at) ?? { n: 0, sum: 0 };
+      e.n += 1;
+      e.sum += best;
+      votes.set(at, e);
+    }
+    const coverage = near / requestVectors.length;
+    const top = [...votes.entries()]
+      .sort((x, y) => y[1].n - x[1].n || y[1].sum - x[1].sum)
+      .slice(0, 3)
+      .map(([j, e]) => ({ title: articles[j]!.title, url: articles[j]!.url, locale: articles[j]!.locale, similarity: Number((e.sum / e.n).toFixed(3)), requests: e.n }));
+    return {
+      status: coverage >= this.p.gap.covered ? 'covered' : coverage >= this.p.gap.partial ? 'partial' : 'none',
+      articles: top, locales, checked: articles.length, coverage: Number(coverage.toFixed(3)), requests: requestVectors.length,
+    };
   }
 }
 

@@ -106,7 +106,7 @@ export function loadConvs(db: Db, from: string, to: string): Conv[] {
     .prepare(
       `SELECT c.id, c.week, COALESCE(c.first_merchant_at, c.created_at) AS at, c.app_key AS app, c.shop_key AS shop, c.contact_hash AS contact, COALESCE(c.language, 'und') AS lang,
               c.segment, c.rating, c.topic_id AS topic,
-              CASE WHEN t.noise IS NULL OR t.noise = 'request' THEN t.theme_id ELSE NULL END AS theme
+              t.theme_id AS theme
        FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id
        WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND c.week >= ? AND c.week <= ?`,
     )
@@ -196,9 +196,13 @@ function gapText(gap: GapResult, appName: string, lang: { code: string; n: numbe
   let text: string;
   const best = gap.articles[0];
   if (gap.status === 'unchecked') text = gap.checked === 0 ? `Help articles not checked: none are loaded for ${appName}.` : 'Help articles not checked: these requests have no stored vectors yet.';
-  else if (gap.status === 'covered') text = `A help article covers this: "${best!.title}".`;
-  else if (gap.status === 'partial') text = `The closest help article is "${best!.title}", a loose match, so this may be only partly covered.`;
-  else text = `No help article for ${appName} is close to this. The nearest is "${best!.title}", which is about something else.`;
+  else {
+    const near = Math.round(gap.coverage * gap.requests);
+    const share = `${near} of ${gap.requests} of these requests are close to a help article`;
+    if (gap.status === 'covered') text = `Help articles cover this: ${share}, most often "${best!.title}".`;
+    else if (gap.status === 'partial') text = `Help articles cover this only partly: ${share}${best ? `, most often "${best.title}"` : ''}.`;
+    else text = `Possible knowledge gap: ${near === 0 ? `none of the ${gap.requests} requests is` : `only ${near} of ${gap.requests} requests ${near === 1 ? 'is' : 'are'}`} close to any of the ${gap.checked} ${appName} help articles.`;
+  }
   if (lang && lang.code !== 'en' && gap.checked > 0 && !gap.locales.includes(lang.code)) {
     text += ` The ${appName} help center has no ${langName(lang.code)} articles (${lang.n} of ${lang.of} of these requests are in ${langName(lang.code)}).`;
   }
@@ -308,7 +312,7 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
       for (const e of events) if (e.when === 'this week' || c.level === 'app') why.push(e.when === 'this week' ? `The week included ${e.label} (${shortDay(e.date)}).` : `${e.label} (${shortDay(e.date)}) is the week after.`);
     }
 
-    const gap = c.level === 'app' ? ({ status: 'unchecked', articles: [], locales: [], checked: -1 } as GapResult) : articles.check(c.app, requestVectors(db, opts.model, c.windowIds));
+    const gap = c.level === 'app' ? ({ status: 'unchecked', articles: [], locales: [], checked: -1, coverage: 0, requests: 0 } as GapResult) : articles.check(c.app, requestVectors(db, opts.model, c.windowIds));
     const langGap = !!dominantLang && gap.checked > 0 && !gap.locales.includes(dominantLang.code);
 
     const small = main.n < p.smallN;

@@ -7,7 +7,7 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 import type { Db } from '../db/schema.js';
 import type { Logger } from '../logger.js';
-import { LABELS, type Label } from '../movers/classify.js';
+import { LABELS, type Label, sendable } from '../movers/classify.js';
 import { dot, normalize, type Vec } from './cluster.js';
 import { bufferToF32, f32ToBuffer } from './store.js';
 
@@ -88,7 +88,8 @@ function centre(items: Item[]): Vec {
   return normalize(sum);
 }
 
-const ELIGIBLE = "status != 'retired' AND (noise IS NULL OR noise = 'request')";
+/** Topics that can be part of a theme: named, with a real subject, written by merchants. */
+const ELIGIBLE = "status != 'retired' AND label IS NOT NULL AND label != 'filler' AND (noise IS NULL OR noise = 'request')";
 
 function loadTopics(db: Db, where: string): Array<Item & { app: string }> {
   return (db.prepare(`SELECT id, app_key, centroid, size FROM topics WHERE ${ELIGIBLE} AND ${where}`).all() as Array<{ id: number; app_key: string; centroid: Buffer; size: number }>).map((t) => ({
@@ -163,7 +164,7 @@ Write for each group:
 
 Return one entry per group, using the index given.`;
 
-const SYSTEM_NOISE = `You sort support topics for Shopify apps by who is writing and why. Each line is a topic title.
+const SYSTEM_NOISE = `You sort support topics for Shopify apps by who is writing and why. Each line is a topic title, followed by the phrases that are typical for it.
 
 Give each topic one kind:
 - request: a merchant asking about the app, even if the title is vague about which part
@@ -219,9 +220,15 @@ export function noiseFromTitle(title: string, label: string | null): NoiseKind {
   return label === 'filler' ? 'vague' : 'request';
 }
 
+/** The line sent for one topic: its title and its typical phrases (phrase strings only). */
+export function noiseLine(title: string, phrasesJson: string): string {
+  const phrases = (JSON.parse(phrasesJson) as Array<{ phrase: string }>).map((x) => x.phrase).filter(sendable).slice(0, 6);
+  return phrases.length ? `${title} | phrases: ${phrases.join('; ')}` : title;
+}
+
 /** Flags topics by what they are. Only topics labelled filler (or unlabelled) can be anything but a request. */
 export async function flagNoise(db: Db, opts: { classify?: NoiseFn; model: string; redo?: boolean; logger?: Logger }, now: number): Promise<{ flagged: Record<string, number>; sent: number }> {
-  const rows = db.prepare(`SELECT id, title, label FROM topics WHERE status != 'retired' AND title IS NOT NULL ${opts.redo ? '' : 'AND noise IS NULL'}`).all() as Array<{ id: number; title: string; label: string | null }>;
+  const rows = db.prepare(`SELECT id, title, label, phrases_json FROM topics WHERE status != 'retired' AND title IS NOT NULL ${opts.redo ? '' : 'AND noise IS NULL'}`).all() as Array<{ id: number; title: string; label: string | null; phrases_json: string }>;
   const save = db.prepare('UPDATE topics SET noise = ?, noise_source = ?, updated_at = ? WHERE id = ?');
   const unsure = rows.filter((r) => r.label === 'filler' || r.label === null);
   db.transaction(() => {
@@ -232,7 +239,7 @@ export async function flagNoise(db: Db, opts: { classify?: NoiseFn; model: strin
   if (opts.classify) {
     for (let i = 0; i < unsure.length; i += 100) {
       const batch = unsure.slice(i, i + 100);
-      const kinds = await opts.classify(batch.map((r) => r.title), opts.model);
+      const kinds = await opts.classify(batch.map((r) => noiseLine(r.title, r.phrases_json)), opts.model);
       sent += batch.length;
       db.transaction(() => {
         batch.forEach((r, j) => {

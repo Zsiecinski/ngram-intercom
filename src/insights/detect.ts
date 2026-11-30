@@ -27,8 +27,11 @@ export interface InsightParams {
   /** A single topic with at least this share of a theme's requests is named on the insight. */
   focusShare: number;
   topPerTab: number;
-  /** Similarity cut-offs for the help article check. */
-  gap: { covered: number; partial: number };
+  /**
+   * Help article check. A request is "near" an article at this similarity or more; a topic is
+   * covered when at least `covered` of its requests are near one, partly covered from `partial`.
+   */
+  gap: { near: number; covered: number; partial: number };
   /** Intercom help center identifier (from the article URL) to app key. */
   helpCenters: Record<string, string>;
 }
@@ -51,7 +54,7 @@ export const DEFAULT_INSIGHT_PARAMS: InsightParams = {
   smallN: 10,
   focusShare: 0.6,
   topPerTab: 8,
-  gap: { covered: 0.86, partial: 0.83 },
+  gap: { near: 0.35, covered: 0.5, partial: 0.25 },
   helpCenters: {},
 };
 
