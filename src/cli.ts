@@ -1,28 +1,72 @@
 // Single entry point for the batch commands exposed as npm scripts.
-// Each command is filled in by the phase that builds it.
-import { loadConfig } from './config.js';
+import { type Config, loadConfig } from './config.js';
+import { dbPath, openDb } from './db/schema.js';
+import { loadAppsConfig } from './ingest/apps.js';
+import { loadWordLists } from './ingest/ngrams.js';
 import { IntercomClient } from './intercom/client.js';
 import { createLogger } from './logger.js';
+import type { SyncDeps } from './sync/runner.js';
 
 const planned: Record<string, { phase: number; summary: string }> = {
-  discover: { phase: 2, summary: 'sample real conversations and write docs/DISCOVERY.md' },
-  'sync:backfill': { phase: 4, summary: 'backfill the last 12 months with checkpoints' },
   'sync:incremental': { phase: 5, summary: 'nightly incremental sync' },
-  remap: { phase: 3, summary: 'reapply config/apps.json rules to stored conversations' },
+  remap: { phase: 5, summary: 'reapply config/apps.json rules to stored conversations' },
   movers: { phase: 7, summary: 'score rising, new and falling phrases' },
   backup: { phase: 10, summary: 'VACUUM INTO a dated backup file' },
 };
 
-/** Live connectivity check. Prints only non-sensitive facts: no names, emails or message text. */
-async function check(): Promise<number> {
-  const config = loadConfig();
-  const client = new IntercomClient({
+function makeClient(config: Config): IntercomClient {
+  return new IntercomClient({
     baseUrl: config.intercomBaseUrl,
     token: config.intercomToken,
     rps: config.intercomRps,
     concurrency: config.intercomConcurrency,
     logger: createLogger(config.logLevel),
   });
+}
+
+function syncDeps(config: Config): SyncDeps {
+  return {
+    db: openDb(dbPath(config.dataDir)),
+    client: makeClient(config),
+    config,
+    apps: loadAppsConfig('config/apps.json'),
+    lists: loadWordLists('config'),
+    logger: createLogger(config.logLevel),
+  };
+}
+
+/** Parses --key=value and --flag arguments. */
+function flags(argv: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const arg of argv) {
+    const m = /^--([a-z-]+)(?:=(.*))?$/.exec(arg);
+    if (m) out[m[1]!] = m[2] ?? 'true';
+  }
+  return out;
+}
+
+function dateFlag(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value);
+  if (!Number.isFinite(ms)) throw new Error(`--${name} must be a date like 2026-11-01`);
+  return Math.floor(ms / 1000);
+}
+
+/** Lets a running job finish its in-flight work on SIGTERM or SIGINT, then exit cleanly. */
+function stopSignal(): () => boolean {
+  let stop = false;
+  const handler = () => {
+    stop = true;
+  };
+  process.once('SIGTERM', handler);
+  process.once('SIGINT', handler);
+  return () => stop;
+}
+
+/** Live connectivity check. Prints only non-sensitive facts: no names, emails or message text. */
+async function check(): Promise<number> {
+  const config = loadConfig();
+  const client = makeClient(config);
   const me = await client.me();
   const appId = me.app?.id_code ?? null;
   const since = Math.floor(Date.now() / 1000) - 365 * 24 * 3600;
@@ -31,17 +75,12 @@ async function check(): Promise<number> {
     pagination: { per_page: 1 },
     sort: { field: 'created_at', order: 'ascending' },
   });
-  const first = page.conversations[0];
   const report = {
     ok: true,
-    me_type: me.type ?? null,
     app_id_code: appId,
     app_id_matches_env: appId === config.intercomAppId,
     app_region: me.app?.region ?? null,
     conversations_last_365d: page.total_count ?? null,
-    search_has_next_cursor: Boolean(page.pages?.next?.starting_after),
-    search_item_has_parts: first ? 'conversation_parts' in first : null,
-    search_item_keys: first ? Object.keys(first).sort() : [],
     calls: client.calls,
   };
   console.log(JSON.stringify(report, null, 2));
@@ -50,20 +89,28 @@ async function check(): Promise<number> {
 
 async function main(argv: string[]): Promise<number> {
   const name = argv[0];
+  const opts = flags(argv.slice(1));
   if (name === 'check') return check();
-  if (name === 'discover') {
-    const { discoverAnalyze, discoverFetch } = await import('./discover.js');
-    const sub = argv[1] ?? 'all';
-    if (sub === 'fetch' || sub === 'all') {
-      const config = loadConfig();
-      await discoverFetch(config, createLogger(config.logLevel));
-    }
-    if (sub === 'analyze' || sub === 'all') console.log(JSON.stringify(discoverAnalyze()));
-    return 0;
+
+  if (name === 'sync:backfill') {
+    const { runBackfill } = await import('./sync/backfill.js');
+    const deps = syncDeps(loadConfig());
+    const report = await runBackfill(deps, {
+      since: dateFlag(opts.since, 'since'),
+      until: dateFlag(opts.until, 'until'),
+      restart: opts.restart === 'true',
+      shouldStop: stopSignal(),
+    });
+    console.log(JSON.stringify(report, null, 2));
+    deps.db.close();
+    const failed = (report.failedConversations as unknown[]).length;
+    return report.interrupted ? 3 : failed > 0 ? 1 : 0;
   }
+
   if (!name || !(name in planned)) {
-    console.error('Usage: tsx src/cli.ts <command>\n');
+    console.error('Usage: tsx src/cli.ts <command> [--flags]\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
+    console.error(`  ${'sync:backfill'.padEnd(18)} backfill with checkpoints (--since=YYYY-MM-DD --until=YYYY-MM-DD --restart)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }
