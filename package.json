@@ -20,7 +20,8 @@
     "discover": "tsx src/cli.ts discover",
     "remap": "tsx src/cli.ts remap",
     "movers": "tsx src/cli.ts movers",
-    "backup": "tsx src/cli.ts backup"
+    "backup": "tsx src/cli.ts backup",
+    "check": "tsx src/cli.ts check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
