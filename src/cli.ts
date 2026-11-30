@@ -8,8 +8,6 @@ import { createLogger } from './logger.js';
 import type { SyncDeps } from './sync/runner.js';
 
 const planned: Record<string, { phase: number; summary: string }> = {
-  'sync:incremental': { phase: 5, summary: 'nightly incremental sync' },
-  remap: { phase: 5, summary: 'reapply config/apps.json rules to stored conversations' },
   movers: { phase: 7, summary: 'score rising, new and falling phrases' },
   backup: { phase: 10, summary: 'VACUUM INTO a dated backup file' },
 };
@@ -107,10 +105,29 @@ async function main(argv: string[]): Promise<number> {
     return report.interrupted ? 3 : failed > 0 ? 1 : 0;
   }
 
+  if (name === 'sync:incremental') {
+    const { runIncremental } = await import('./sync/incremental.js');
+    const deps = syncDeps(loadConfig());
+    const report = await runIncremental(deps, { shouldStop: stopSignal() });
+    console.log(JSON.stringify(report, null, 2));
+    deps.db.close();
+    return report.interrupted ? 3 : (report.failedConversations as unknown[]).length > 0 ? 1 : 0;
+  }
+
+  if (name === 'remap') {
+    const { remap } = await import('./sync/incremental.js');
+    const deps = syncDeps(loadConfig(process.env, { requireSecrets: false }));
+    console.log(JSON.stringify(remap(deps), null, 2));
+    deps.db.close();
+    return 0;
+  }
+
   if (!name || !(name in planned)) {
     console.error('Usage: tsx src/cli.ts <command> [--flags]\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
     console.error(`  ${'sync:backfill'.padEnd(18)} backfill with checkpoints (--since=YYYY-MM-DD --until=YYYY-MM-DD --restart)`);
+    console.error(`  ${'sync:incremental'.padEnd(18)} nightly incremental sync`);
+    console.error(`  ${'remap'.padEnd(18)} reapply config/apps.json to stored conversations`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }

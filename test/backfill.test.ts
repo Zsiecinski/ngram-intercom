@@ -68,7 +68,8 @@ describe('backfill', () => {
     expect(fake.count('GET /contacts/')).toBe(7);
     expect(deps.db.prepare("SELECT COUNT(*) n FROM conversations WHERE shop_id = 'real-shop.myshopify.com' AND plan = 'Basic'").get()).toEqual({ n: 6 });
     expect(deps.db.prepare("SELECT COUNT(*) n FROM conversations WHERE shop_id IS NULL AND shop_key LIKE 'c:%'").get()).toEqual({ n: 6 });
-    expect(deps.db.prepare('SELECT COUNT(*) n FROM sync_state').get()).toEqual({ n: 0 }); // checkpoint cleared
+    expect(deps.db.prepare("SELECT COUNT(*) n FROM sync_state WHERE key = 'backfill'").get()).toEqual({ n: 0 }); // checkpoint cleared
+    expect(deps.db.prepare("SELECT COUNT(*) n FROM sync_state WHERE key = 'incremental'").get()).toEqual({ n: 1 }); // nightly sync seeded
     expect(deps.db.prepare("SELECT status FROM sync_runs WHERE kind = 'backfill'").get()).toEqual({ status: 'ok' });
     expect((deps.db.prepare("SELECT COUNT(*) n FROM ngram_weekly").get() as { n: number }).n).toBeGreaterThanOrEqual(0);
   });

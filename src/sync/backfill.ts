@@ -118,7 +118,11 @@ export async function runBackfill(deps: SyncDeps, opts: BackfillOptions = {}): P
       seconds: { enumerate: Math.round(enumerateSeconds), queue: Math.round(queueSeconds), derived: Math.round((Date.now() - t2) / 1000), total: Math.round((Date.now() - t0) / 1000) },
       interrupted,
     };
-    if (!interrupted) clearState(db, STATE_KEY);
+    if (!interrupted) {
+      // The nightly sync continues from when this backfill began enumerating.
+      if (!getState(db, 'incremental')) setState(db, 'incremental', { updatedAt: state.startedAt }, now());
+      clearState(db, STATE_KEY);
+    }
     finishRun(db, runId, interrupted ? 'partial' : failedRows.length ? 'partial' : 'ok', report, null, now());
     return report;
   } catch (err) {
