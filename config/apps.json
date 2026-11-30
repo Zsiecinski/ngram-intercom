@@ -8,11 +8,13 @@
     { "key": "bundle_builder", "name": "Bundle Builder" },
     { "key": "bulk_discounts", "name": "Bulk Discounts" },
     { "key": "wholesale", "name": "Wholesale Pricing" },
-    { "key": "flash_bar", "name": "Flash Announcement Bar" },
+    { "key": "flash", "name": "Flash apps (Announcement Bar, Countdown Timer, AI Chatbot)" },
+    { "key": "free_gift", "name": "Free Gift With Order" },
     { "key": "unknown", "name": "Unknown" }
   ],
   "exclude": [
-    { "field": "tags", "match": "equals", "pattern": "gdpr_evey", "reason": "automated Shopify GDPR webhook email" }
+    { "field": "tags", "match": "equals", "pattern": "gdpr_evey", "reason": "automated Shopify GDPR webhook email" },
+    { "field": "source.url", "match": "regex", "pattern": "^https?://(app.intercom.com|widget.intercom.io)/", "reason": "started from an Intercom preview or test surface" }
   ],
   "rules": [
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "kiwi", "app": "kiwi" },
@@ -22,24 +24,24 @@
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "wholesale", "app": "wholesale" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "bundle", "app": "bundle_builder" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "bulk discount", "app": "bulk_discounts" },
-    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "flash announcement", "app": "flash_bar" },
-
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "flash", "app": "flash" },
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "free gift", "app": "free_gift" },
     { "field": "source.url", "match": "regex", "pattern": "kiwisizing\\.com", "app": "kiwi" },
     { "field": "source.url", "match": "regex", "pattern": "eveyevents\\.com", "app": "evey" },
     { "field": "source.url", "match": "regex", "pattern": "preordernowapp\\.com", "app": "preorder" },
-
+    { "field": "source.url", "match": "regex", "pattern": "bulkdiscountsnow.com", "app": "bulk_discounts" },
+    { "field": "source.url", "match": "regex", "pattern": "free-gift-with-order.zenapps.", "app": "free_gift" },
+    { "field": "source.url", "match": "regex", "pattern": "(easy-countdown[a-z-]*|ai-assistant).zenapps.", "app": "flash" },
     { "field": "tags", "match": "regex", "pattern": "^kiwi_sizing$", "app": "kiwi" },
     { "field": "tags", "match": "regex", "pattern": "^(evey_events|evey)$", "app": "evey" },
     { "field": "tags", "match": "regex", "pattern": "^preorder_now$", "app": "preorder" },
     { "field": "tags", "match": "regex", "pattern": "^adg_tab$", "app": "adu" },
     { "field": "tags", "match": "regex", "pattern": "^wholesalepricing_now$", "app": "wholesale" },
-
     { "field": "ai_agent.source_title", "match": "regex", "pattern": "kiwi", "app": "kiwi" },
     { "field": "ai_agent.source_title", "match": "regex", "pattern": "evey", "app": "evey" },
     { "field": "ai_agent.source_title", "match": "regex", "pattern": "\\bpon\\b|pre-?order", "app": "preorder" },
     { "field": "ai_agent.source_title", "match": "regex", "pattern": "\\badu\\b", "app": "adu" },
     { "field": "ai_agent.source_title", "match": "regex", "pattern": "\\bwpn\\b|wholesale", "app": "wholesale" },
-
     { "field": "contact.Application", "match": "regex", "pattern": "kiwi", "app": "kiwi" },
     { "field": "contact.Application", "match": "regex", "pattern": "evey", "app": "evey" },
     { "field": "contact.Application", "match": "regex", "pattern": "pre-?order", "app": "preorder" },
@@ -47,10 +49,9 @@
     { "field": "contact.Application", "match": "regex", "pattern": "wholesale", "app": "wholesale" },
     { "field": "contact.Application", "match": "regex", "pattern": "bundle", "app": "bundle_builder" },
     { "field": "contact.Application", "match": "regex", "pattern": "bulk discount", "app": "bulk_discounts" },
-
     { "field": "team_assignee_id", "match": "equals", "pattern": "7953655", "app": "kiwi" },
     { "field": "team_assignee_id", "match": "equals", "pattern": "7906972", "app": "evey" },
     { "field": "team_assignee_id", "match": "equals", "pattern": "7953676", "app": "preorder" },
-    { "field": "team_assignee_id", "match": "equals", "pattern": "10545774", "app": "flash_bar" }
+    { "field": "team_assignee_id", "match": "equals", "pattern": "10545774", "app": "flash" }
   ]
 }

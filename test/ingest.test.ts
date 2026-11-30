@@ -235,7 +235,7 @@ describe('app rules', () => {
     expect(matcher.match(input({ brand: 'PreOrder Now' }))).toBe('preorder');
     expect(matcher.match(input({ brand: 'ADU: Automatic Discounts' }))).toBe('adu');
     expect(matcher.match(input({ brand: 'Wholesale Pricing Now' }))).toBe('wholesale');
-    expect(matcher.match(input({ brand: 'Flash Announcement Bar' }))).toBe('flash_bar');
+    expect(matcher.match(input({ brand: 'Flash Announcement Bar' }))).toBe('flash');
   });
   it('falls back through url, tags, Fin workflow, contact application and team when Brand is generic', () => {
     expect(matcher.match(input({ brand: 'Staytuned', sourceUrl: 'https://app.preordernowapp.com/settings' }))).toBe('preorder');
