@@ -1,0 +1,163 @@
+// Decides what kind of conversation this is. Only `merchant_request` counts in totals, phrase
+// counts, the feed and outcome stats. The decision is a score built from several signals, never a
+// single keyword: a merchant asking "how do I unsubscribe from your emails" stays a merchant request.
+import { createHash } from 'node:crypto';
+
+export type Kind = 'merchant_request' | 'bulk_email' | 'auto_reply' | 'notification' | 'other';
+export const KINDS: Kind[] = ['merchant_request', 'bulk_email', 'auto_reply', 'notification', 'other'];
+
+export interface KindInput {
+  /** True when the conversation arrived by email. Only email can be bulk mail or a notification. */
+  isEmail: boolean;
+  /** Cleaned, redacted merchant messages in order. */
+  messages: string[];
+  subject?: string | null;
+  segment: string;
+  /** Merchant messages dropped by the auto-reply filter at ingest. */
+  autoRepliesDropped: number;
+  /** Distinct other contacts whose opening message has the same fingerprint. */
+  sameBodyContacts: number;
+}
+
+export interface KindResult {
+  kind: Kind;
+  /** Bulk score (higher is more bulk-like). */
+  score: number;
+  notificationScore: number;
+  signals: string[];
+}
+
+export const BULK_THRESHOLD = 5;
+export const NOTIFICATION_THRESHOLD = 4;
+
+const FOOTER: Array<[string, RegExp]> = [
+  ['unsubscribe', /\bunsubscribe\b|\bdesuscribir|\babmelden\b|\bse désabonner|\buitschrijven\b/i],
+  ['manage preferences', /\b(?:manage|update|change|edit)\s+(?:your\s+)?(?:e-?mail\s+|subscription\s+|notification\s+)?preferences\b|\be-?mail preferences\b/i],
+  ['view in browser', /\bview\s+(?:this\s+)?(?:e-?mail\s+|message\s+|it\s+)?(?:in|on)\s+(?:your\s+|a\s+|the\s+)?(?:web\s+)?browser\b|\bview\s+(?:as\s+a\s+)?web\s?page\b|\bview online\b/i],
+  ['no longer wish to receive', /\bno longer (?:wish|want|would like) to receive\b|\bstop receiving (?:these|our)\b|\bopt[- ]out\b/i],
+  ['receiving this because', /\byou(?: are|'re| have been)? receiv(?:ing|ed) this (?:e-?mail|message|newsletter)\b|\bwhy did i get this\b|\bthis e-?mail was sent to\b|\bsent to \[EMAIL\]/i],
+  ['legal footer', /\ball rights reserved\b|©|\(c\)\s*20\d\d|\bcopyright 20\d\d\b|\badd us to your address book\b|\bforward (?:this )?to a friend\b/i],
+];
+
+const PROMO: Array<[string, RegExp]> = [
+  ['percent off', /\b\d{1,3}\s?%\s?(?:off|discount|rabatt)\b|\bup to \d{1,3}\s?%|\bsave (?:up to )?\d{1,3}\s?%|\b\d{2}\s?%\b.{0,20}\boff\b/i],
+  ['sitewide', /\bsite-?wide\b|\bstorewide\b|\beverything (?:is )?on sale\b/i],
+  ['sale ends', /\b(?:sale|offer|deal|discount)s?\s+ends?\b|\bends\s+(?:tonight|today|soon|at midnight|monday|sunday|friday)\b|\blast chance\b|\bfinal (?:hours|day)\b|\bhurry\b/i],
+  ['shop now', /\bshop (?:now|the|our|black friday|cyber monday|today)\b|\bbuy now\b|\border now\b/i],
+  ['seasonal sale', /\bblack friday\b|\bcyber monday\b|\bbfcm\b|\bflash sale\b|\bholiday sale\b|\bclearance\b/i],
+  ['discount code', /\b(?:use|with|enter)\s+(?:the\s+)?(?:promo\s+|coupon\s+|discount\s+)?code\b|\bno code needed\b|\bapplied automatically at checkout\b|\bpromo code\b|\bcoupon code\b/i],
+  ['free shipping', /\bfree (?:shipping|delivery|returns)\b/i],
+  ['limited time', /\blimited[- ]time\b|\bexclusive (?:offer|deal|access|discount)s?\b|\bdon'?t miss\b|\bnew arrivals?\b|\bback in stock\b|\bjust dropped\b|\bbest ?sellers?\b/i],
+];
+
+const NOTIFICATION: Array<[string, RegExp]> = [
+  ['automated message', /\bthis is an? (?:automated|automatic|system[- ]generated)\b|\bautomatically generated\b|\bdo not reply\b|\bdon'?t reply to this\b|\bno-?reply\b|\bthis mailbox is not monitored\b/i],
+  ['status update', /\byour (?:order|payment|invoice|receipt|subscription|payout|refund|shipment|package|booking|ticket|request|case|account) (?:has been|was|is now|is being|will be)\b/i],
+  ['transaction document', /\b(?:invoice|receipt|order|payment|transaction) (?:#|no\.?|number|id)\s*[:#]?\s*\w+|\border confirmation\b|\bpayment (?:received|confirmation|failed|due)\b/i],
+  ['account security', /\bverify your (?:e-?mail|account)\b|\bsecurity alert\b|\bnew (?:login|sign[- ]in)\b|\bpassword (?:reset|was changed)\b|\bverification code\b|\bone[- ]time (?:password|code)\b/i],
+  ['delivery failure', /\bdelivery status notification\b|\bmail delivery (?:failed|subsystem)\b|\bundeliverable\b|\bmessage (?:could not|couldn'?t) be delivered\b|\baddress (?:not found|couldn'?t be found)\b/i],
+  ['system notice', /\bnotification\b.{0,40}\b(?:settings|preferences)\b|\bhas been (?:shipped|delivered|processed|scheduled|created|updated|approved|declined|cancell?ed)\b/i],
+];
+
+/** Signs that a person is writing to us about their own store or problem. */
+const REQUEST_RE = /\b(?:how (?:do|can|to) (?:i|we)|can (?:you|i|we)|could you|would you|please (?:help|fix|check|advise|let me know)|i (?:need|want|have|am|can'?t|cannot|tried)|we (?:need|want|have|are|can'?t|cannot)|my (?:store|shop|app|account|theme|size chart|events?|tickets?|products?|customers?)|our (?:store|shop|app|account|theme)|help me|not working|doesn'?t work|is there a way)\b/i;
+const FIRST_PERSON_RE = /(?<![\p{L}\p{N}'])(?:i|i'm|i've|my|me|we|our|us)(?![\p{L}\p{N}])/giu;
+const URL_MARKER_RE = /\[URL:[^\]\s]*\]/g;
+
+function hits(text: string, patterns: Array<[string, RegExp]>): string[] {
+  return patterns.filter(([, re]) => re.test(text)).map(([name]) => name);
+}
+
+/**
+ * Fingerprint of an opening message: the first 400 characters, lower-cased, with digits and
+ * redaction markers flattened. Identical newsletters sent to different recipients share it.
+ */
+export function bodyFingerprint(text: string): string | null {
+  const norm = text.toLowerCase().replace(/\[[a-z]+(?::[^\]\s]*)?\]/gi, '[m]').replace(/\d/g, '0').replace(/[^\p{L}\p{N}[\]]+/gu, ' ').trim();
+  if (norm.length < 160) return null; // too short to tell a template from a common sentence
+  return createHash('sha256').update(norm.slice(0, 400)).digest('hex').slice(0, 20);
+}
+
+export function classifyKind(input: KindInput): KindResult {
+  const signals: string[] = [];
+  const text = input.messages.join('\n');
+  const first = input.messages[0] ?? '';
+
+  if (input.messages.length === 0) {
+    const kind: Kind = input.autoRepliesDropped > 0 ? 'auto_reply' : 'other';
+    return { kind, score: 0, notificationScore: 0, signals: [kind === 'auto_reply' ? 'every merchant message was an auto-reply' : 'no merchant text'] };
+  }
+  if (!input.isEmail) return { kind: 'merchant_request', score: 0, notificationScore: 0, signals: ['chat'] };
+
+  let score = 0;
+  const footer = hits(text, FOOTER);
+  if (footer.length) {
+    score += Math.min(4, footer.length * 2);
+    signals.push(...footer.map((f) => `footer: ${f}`));
+  }
+  const promo = hits(text, PROMO);
+  if (promo.length) {
+    score += Math.min(3, promo.length);
+    signals.push(...promo.map((p) => `promo: ${p}`));
+  }
+  const urls = (first.match(URL_MARKER_RE) ?? []).length;
+  if (urls >= 4) {
+    score += urls >= 10 ? 2 : 1;
+    signals.push(`${urls} links`);
+  }
+  if (first.length >= 1500) {
+    score += first.length >= 4000 ? 2 : 1;
+    signals.push(`long body (${first.length} chars)`);
+  }
+  if (input.sameBodyContacts >= 2) {
+    // The same long opening from several different senders is a template by definition.
+    score += input.sameBodyContacts >= 4 ? 5 : 3;
+    signals.push(`same body from ${input.sameBodyContacts} other contacts`);
+  }
+  const unanswered = input.segment === 'no_reply' || input.segment === 'fin_unresolved';
+  if (unanswered) {
+    score += 1;
+    signals.push('nobody replied');
+  }
+  // Signs of a real exchange pull the other way.
+  if (input.segment === 'human_only' || input.segment === 'fin_escalated') {
+    score -= 3;
+    signals.push('a teammate handled it');
+  }
+  if (input.messages.length >= 3) {
+    score -= 2;
+    signals.push('back and forth');
+  }
+  // A later message that asks us something means a person followed up: mailers never do.
+  if (input.messages.slice(1).some((m) => REQUEST_RE.test(m))) {
+    score -= 3;
+    signals.push('follow-up asks us something');
+  }
+  if (first.length < 300) {
+    score -= 2;
+    signals.push('short message');
+  }
+  const asksUs = REQUEST_RE.test(first.slice(0, 1200));
+  if (asksUs) {
+    score -= 1;
+    signals.push('asks us something');
+  }
+
+  // A teammate wrote back: whatever it looked like, it was support work.
+  const humanHandled = input.segment === 'human_only' || input.segment === 'fin_escalated';
+  const strongEvidence = footer.length >= 1 || promo.length >= 2 || input.sameBodyContacts >= 2;
+  if (score >= BULK_THRESHOLD && strongEvidence && !humanHandled) return { kind: 'bulk_email', score, notificationScore: 0, signals };
+
+  let notificationScore = 0;
+  const notice = hits(`${input.subject ?? ''}\n${text}`, NOTIFICATION);
+  notificationScore += Math.min(4, notice.length * 2);
+  if (unanswered) notificationScore += 1;
+  if (input.messages.length === 1) notificationScore += 1;
+  if (asksUs) notificationScore -= 3;
+  // Notifications are written by systems: they do not say "I", "my" or "we".
+  if ((first.slice(0, 800).match(FIRST_PERSON_RE) ?? []).length >= 2) notificationScore -= 2;
+  if (notice.length >= 1 && notificationScore >= NOTIFICATION_THRESHOLD && !humanHandled) {
+    return { kind: 'notification', score, notificationScore, signals: [...signals, ...notice.map((n) => `notice: ${n}`)] };
+  }
+  return { kind: 'merchant_request', score, notificationScore, signals };
+}

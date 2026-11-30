@@ -3,6 +3,7 @@ import { boilerplateCandidates, normalizeLine, removeBoilerplate, textHash } fro
 
 export const BOILERPLATE_LONG_LEN = 40;
 export const BOILERPLATE_LONG_MIN_CONVS = 5;
+import { bodyFingerprint, classifyKind } from './kind.js';
 import { conversationGrams, type WordLists } from './ngrams.js';
 import { redact } from './redact.js';
 
@@ -219,4 +220,52 @@ export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMi
       ? []
       : (db.prepare('SELECT DISTINCT week FROM conversations WHERE week IS NOT NULL').all() as Array<{ week: string }>).map((r) => r.week);
   return { flagged, messagesChanged, weeks };
+}
+
+/**
+ * Reclassifies every stored conversation from stored data alone (no API calls). Used after the
+ * detector changes. Auto-replies dropped before this column existed cannot be told apart from
+ * other empty conversations and stay `other`.
+ */
+export function reclassifyKinds(db: Db): Record<string, number> {
+  const convs = db.prepare('SELECT id, source_type, channel, segment, contact_hash, excluded, auto_dropped FROM conversations WHERE deleted = 0').all() as Array<{ id: string; source_type: string | null; channel: string | null; segment: string; contact_hash: string | null; excluded: string | null; auto_dropped: number }>;
+  const texts = new Map<string, string[]>();
+  for (const m of db.prepare('SELECT conversation_id AS cid, text FROM messages ORDER BY conversation_id, seq').iterate() as IterableIterator<{ cid: string; text: string }>) {
+    const list = texts.get(m.cid);
+    if (list) list.push(m.text);
+    else texts.set(m.cid, [m.text]);
+  }
+  // Pass 1: fingerprints, and how many distinct contacts share each one.
+  const fps = new Map<string, string | null>();
+  const contactsByFp = new Map<string, Set<string>>();
+  for (const c of convs) {
+    const first = texts.get(c.id)?.[0];
+    const fp = first ? bodyFingerprint(first) : null;
+    fps.set(c.id, fp);
+    if (!fp) continue;
+    let set = contactsByFp.get(fp);
+    if (!set) contactsByFp.set(fp, (set = new Set()));
+    set.add(c.contact_hash ?? `v:${c.id}`);
+  }
+  // Pass 2: classify.
+  const counts: Record<string, number> = {};
+  const update = db.prepare('UPDATE conversations SET kind = ?, kind_score = ?, kind_signals = ?, body_fp = ? WHERE id = ?');
+  db.transaction(() => {
+    for (const c of convs) {
+      const fp = fps.get(c.id) ?? null;
+      const others = fp ? contactsByFp.get(fp)!.size - 1 : 0;
+      const result = c.excluded
+        ? { kind: 'other' as const, score: 0, signals: ['excluded'] }
+        : classifyKind({
+            isEmail: c.source_type === 'email' || c.channel === 'email',
+            messages: texts.get(c.id) ?? [],
+            segment: c.segment,
+            autoRepliesDropped: c.auto_dropped,
+            sameBodyContacts: others,
+          });
+      update.run(result.kind, result.score, JSON.stringify(result.signals), fp, c.id);
+      counts[result.kind] = (counts[result.kind] ?? 0) + 1;
+    }
+  })();
+  return counts;
 }

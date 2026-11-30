@@ -181,6 +181,15 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'reclassify') {
+    const config = loadConfig(process.env, { requireSecrets: false });
+    const { reclassifyKinds } = await import('./ingest/aggregate.js');
+    const db = openDb(dbPath(config.dataDir));
+    console.log(JSON.stringify(reclassifyKinds(db)));
+    db.close();
+    return 0;
+  }
+
   if (name === 'verify') {
     const { verifyAutoReplies, verifyLocal, verifySpotCheck } = await import('./verify.js');
     const live = opts.live === 'true' || opts['auto-replies'] !== undefined;

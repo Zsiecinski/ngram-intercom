@@ -3,6 +3,7 @@ import type { Db } from '../db/schema.js';
 import type { ConversationDetail } from '../intercom/types.js';
 import type { AppMatcher, AppRuleInput } from './apps.js';
 import { bodyToText, isAutoReply, removeBoilerplate, stripQuotedReplies, stripSignature, textHash } from './clean.js';
+import { bodyFingerprint, classifyKind, type Kind } from './kind.js';
 import { deriveSegment, extractMerchantMessages, finParticipatedLive, type Segment } from './merchant.js';
 import { buildNamePatterns, hashContactId, redact } from './redact.js';
 
@@ -21,6 +22,8 @@ export interface IngestContext {
   hashSecret: string;
   /** Unix seconds. */
   now: number;
+  /** Distinct other contacts whose opening message has this fingerprint. Used to spot bulk mail. */
+  sameBodyContacts?: (fingerprint: string, contactHash: string | null) => number;
 }
 
 export interface ConversationRow {
@@ -59,6 +62,11 @@ export interface ConversationRow {
   source_url_host: string | null;
   fin_source_title: string | null;
   contact_app: string | null;
+  kind: Kind;
+  kind_score: number | null;
+  kind_signals: string | null;
+  body_fp: string | null;
+  auto_dropped: number;
 }
 
 export interface MessageRow {
@@ -223,6 +231,18 @@ export function processConversation(
   const ignoreCsat = tags.includes('ignore_csat');
   const rating = !ignoreCsat && typeof ratingRaw === 'number' && ratingRaw >= 1 && ratingRaw <= 5 ? Math.round(ratingRaw) : null;
   const finLive = finParticipatedLive(conv);
+  const segment = deriveSegment(conv);
+  const bodyFp = messages[0] ? bodyFingerprint(messages[0].text) : null;
+  const kind = excluded
+    ? { kind: 'other' as Kind, score: 0, notificationScore: 0, signals: ['excluded'] }
+    : classifyKind({
+        isEmail,
+        messages: messages.map((m) => m.text),
+        subject: conv.source?.subject ?? null,
+        segment,
+        autoRepliesDropped: dropped.autoReplies,
+        sameBodyContacts: bodyFp && ctx.sameBodyContacts ? ctx.sameBodyContacts(bodyFp, contactHash) : 0,
+      });
 
   const row: ConversationRow = {
     id: String(conv.id),
@@ -248,7 +268,7 @@ export function processConversation(
     fin_source_type: str(conv.ai_agent?.source_type),
     fin_resolution_state: str(conv.ai_agent?.resolution_state),
     fin_last_answer_type: str(conv.ai_agent?.last_answer_type),
-    segment: deriveSegment(conv),
+    segment,
     rating,
     has_rating_remark: conv.conversation_rating?.remark ? 1 : 0,
     merchant_msg_count: messages.length,
@@ -260,6 +280,11 @@ export function processConversation(
     source_url_host: hostOf(conv.source?.url),
     fin_source_title: input.finSourceTitle,
     contact_app: contact?.application ?? null,
+    kind: kind.kind,
+    kind_score: kind.score,
+    kind_signals: JSON.stringify(kind.signals),
+    body_fp: bodyFp,
+    auto_dropped: dropped.autoReplies,
   };
   return { row, messages, unknownPartTypes: extracted.unknownPartTypes, dropped };
 }
@@ -269,7 +294,7 @@ const CONV_COLUMNS: Array<keyof ConversationRow> = [
   'team_assignee_id', 'admin_assignee_id', 'state', 'source_type', 'channel', 'tags_json', 'plan', 'app_plan', 'language',
   'ai_agent_participated', 'fin_source_type', 'fin_resolution_state', 'fin_last_answer_type', 'segment', 'rating',
   'has_rating_remark', 'merchant_msg_count', 'contact_hash', 'parts_truncated', 'deleted', 'excluded', 'synced_at',
-  'source_url_host', 'fin_source_title', 'contact_app',
+  'source_url_host', 'fin_source_title', 'contact_app', 'kind', 'kind_score', 'kind_signals', 'body_fp', 'auto_dropped',
 ];
 
 export interface UpsertResult {

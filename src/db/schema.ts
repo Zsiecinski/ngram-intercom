@@ -246,6 +246,16 @@ const MIGRATIONS: string[] = [
   CREATE INDEX movers_list ON movers (week, app_key, list, rank);
   ALTER TABLE phrase_state ADD COLUMN allow INTEGER NOT NULL DEFAULT 0;
   `,
+  // 3: what kind of conversation this is (only merchant_request counts in the feed and totals)
+  `
+  ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT 'merchant_request';
+  ALTER TABLE conversations ADD COLUMN kind_score REAL;
+  ALTER TABLE conversations ADD COLUMN kind_signals TEXT;
+  ALTER TABLE conversations ADD COLUMN body_fp TEXT;
+  ALTER TABLE conversations ADD COLUMN auto_dropped INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX conversations_body_fp ON conversations (body_fp);
+  CREATE INDEX conversations_kind ON conversations (kind, week);
+  `,
 ];
 
 export function migrate(db: Db): void {
