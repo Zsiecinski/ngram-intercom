@@ -31,6 +31,14 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     console.log(name, tab, 'horizontal overflow px:', overflow, 'cards:', await page.locator('[data-testid="insight"]').count());
     await page.screenshot({ path: `test-results/home-${name}-${tab}.png`, fullPage: name === 'desktop' });
+    if (tab === 'evey') {
+      await page.goto(`${address}/chart?q=checkout%20error%2C%20size%20chart`);
+      await page.waitForSelector('[data-testid="chart"] canvas');
+      console.log(name, 'chart overflow px:', await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth));
+      await page.screenshot({ path: `test-results/chart-${name}.png`, fullPage: true });
+      await page.goto(`${address}/?app=evey`);
+      await page.waitForSelector('[data-testid="insight"]');
+    }
     if (tab === 'evey') await page.locator('[data-testid="insight"]').last().screenshot({ path: `test-results/card-${name}.png` });
   }
 }

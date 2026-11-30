@@ -21,6 +21,12 @@ export interface TopicParams {
   discoverMinSize: number;
   discoverCohesion: number;
   phrasesPerTopic: number;
+  /**
+   * A request that fits no topic's own radius still joins its nearest topic at this similarity,
+   * once it is older than `looseAfterDays` and so no longer a candidate for a new topic.
+   */
+  looseSim: number;
+  looseAfterDays: number;
 }
 
 export const TOPIC_PARAMS: TopicParams = {
@@ -33,6 +39,8 @@ export const TOPIC_PARAMS: TopicParams = {
   discoverMinSize: 5,
   discoverCohesion: 0.45,
   phrasesPerTopic: 8,
+  looseSim: 0.2,
+  looseAfterDays: 14,
 };
 
 export function f32ToBuffer(v: Float32Array): Buffer {
@@ -225,7 +233,7 @@ export function assignAndDiscover(db: Db, model: string, now: number, p: TopicPa
   for (const app of apps) {
     const open = load(db, model, mean, 'c.app_key = ? AND c.topic_id IS NULL', [app]);
     const list = byApp.get(app) ?? [];
-    const left: number[] = [];
+    let left: number[] = [];
     db.transaction(() => {
       open.vectors.forEach((v, i) => {
         const hit = list.length ? nearest(v, list.map((t) => t.centroid)) : { index: -1, sim: -2 };
@@ -237,6 +245,22 @@ export function assignAndDiscover(db: Db, model: string, now: number, p: TopicPa
         }
       });
     })();
+    // Older leftovers join their nearest topic on a looser test, so they are counted somewhere.
+    if (list.length > 0) {
+      const looseCutoff = new Date((now - p.looseAfterDays * 86400) * 1000).toISOString().slice(0, 10);
+      const young = new Set((db.prepare(`SELECT id FROM conversations WHERE ${CORPUS} AND app_key = ? AND topic_id IS NULL AND day >= ?`).all(app, looseCutoff) as Array<{ id: string }>).map((r) => r.id));
+      const still: number[] = [];
+      db.transaction(() => {
+        for (const i of left) {
+          const hit = young.has(open.ids[i]!) ? { index: -1, sim: -2 } : nearest(open.vectors[i]!, list.map((t) => t.centroid));
+          if (hit.index >= 0 && hit.sim >= p.looseSim) {
+            set.run(list[hit.index]!.id, hit.sim, open.ids[i]!);
+            assigned += 1;
+          } else still.push(i);
+        }
+      })();
+      left = still;
+    }
     // Discovery among recent leftovers only: an old one-off is not a new topic.
     const cutoff = new Date((now - p.discoverWeeks * 7 * 86400) * 1000).toISOString().slice(0, 10);
     const recent = new Set((db.prepare(`SELECT id FROM conversations WHERE ${CORPUS} AND app_key = ? AND topic_id IS NULL AND week >= ?`).all(app, cutoff) as Array<{ id: string }>).map((r) => r.id));

@@ -309,3 +309,6 @@ figure.trend figcaption { margin-bottom: 2px; }
   details.tool .list-row { flex-wrap: wrap; }
   .side .matches { max-height: none; }
 }
+details.filters { margin: 0 0 12px; }
+details.filters .body { padding-top: 4px; }
+details.filters .bar:last-child { margin-bottom: 0; }

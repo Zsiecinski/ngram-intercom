@@ -10,8 +10,15 @@ import { HttpError, type RouteModule } from './app.js';
 
 type Query = Record<string, string | undefined>;
 
-/** A request counts as a match at this similarity to the query (both mean-centred). */
-export const MEANING_MIN_SIM = 0.4;
+/**
+ * A request matches when it is itself this similar to the query, or when it belongs to a topic
+ * whose centre is close to the query. Measured on real data, a direct cut-off alone finds about
+ * a fifth of a topic's requests at 49% precision; going through topics finds most of them.
+ */
+export const MEANING_MIN_SIM = 0.5;
+/** Topics count when their centre is at least this similar and within TOPIC_MARGIN of the best one. */
+export const TOPIC_MIN_SIM = 0.5;
+export const TOPIC_MARGIN = 0.1;
 
 interface Stored {
   id: string;
@@ -19,6 +26,7 @@ interface Stored {
   day: string;
   app: string;
   shop: string | null;
+  topic: number | null;
   vec: Vec;
 }
 
@@ -35,16 +43,17 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       ctx.cached('meaning-index', () => {
         const means = corpusMeans(db, DEFAULT_MODEL);
         const rows = db
-          .prepare(`SELECT c.id, c.week, c.day, c.app_key AS app, c.shop_key AS shop, COALESCE(c.language, 'und') AS lang, e.vec FROM conversations c JOIN embeddings e ON e.conversation_id = c.id WHERE e.model = ? AND ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')}`)
-          .all(DEFAULT_MODEL) as Array<{ id: string; week: string; day: string; app: string; shop: string | null; lang: string; vec: Buffer }>;
-        const items: Stored[] = means ? rows.map((r) => ({ id: r.id, week: r.week, day: r.day, app: r.app, shop: r.shop, vec: center(fromInt8(r.vec), means.byLang.get(r.lang) ?? means.all) })) : [];
-        return { means, items };
+          .prepare(`SELECT c.id, c.week, c.day, c.app_key AS app, c.shop_key AS shop, c.topic_id AS topic, COALESCE(c.language, 'und') AS lang, e.vec FROM conversations c JOIN embeddings e ON e.conversation_id = c.id WHERE e.model = ? AND ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')}`)
+          .all(DEFAULT_MODEL) as Array<{ id: string; week: string; day: string; app: string; shop: string | null; topic: number | null; lang: string; vec: Buffer }>;
+        const items: Stored[] = means ? rows.map((r) => ({ id: r.id, week: r.week, day: r.day, app: r.app, shop: r.shop, topic: r.topic, vec: center(fromInt8(r.vec), means.byLang.get(r.lang) ?? means.all) })) : [];
+        const topics = (db.prepare('SELECT id, app_key AS app, centroid FROM topics WHERE theme_id IS NOT NULL').all() as Array<{ id: number; app: string; centroid: Buffer }>).map((t) => ({ id: t.id, app: t.app, centroid: bufferToF32(t.centroid) }));
+        return { means, items, topics };
       }).value;
 
     const scored = async (q: Query) => {
       const text = (q.q ?? '').trim();
       if (text.length < 3 || text.length > 300) throw new HttpError(400, 'Type 3 to 300 characters to search by meaning');
-      const { means, items } = index();
+      const { means, items, topics } = index();
       if (!means || items.length === 0) throw new HttpError(409, 'No request vectors yet. The nightly topics step creates them.');
       let model: Embedder;
       try {
@@ -59,11 +68,23 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const apps = new Set((q.apps ?? '').split(',').filter(Boolean));
       const inScope = items.filter((x) => x.day >= from && x.day <= to && (apps.size === 0 || apps.has(x.app)));
       const min = Math.min(0.9, Math.max(0.2, Number(q.min ?? MEANING_MIN_SIM) || MEANING_MIN_SIM));
-      return { text, query, inScope, min, from, to };
+      // Topics close to the query, judged per app so one app's best match does not hide another's.
+      const near = new Set<number>();
+      for (const key of new Set(topics.map((t) => t.app))) {
+        if (apps.size > 0 && !apps.has(key)) continue;
+        const sims = topics.filter((t) => t.app === key).map((t) => ({ id: t.id, s: dot(query, t.centroid) }));
+        const best = Math.max(-1, ...sims.map((x) => x.s));
+        for (const x of sims) if (x.s >= TOPIC_MIN_SIM && x.s >= best - TOPIC_MARGIN) near.add(x.id);
+      }
+      const matches = (x: Stored): number | null => {
+        const s = dot(query, x.vec);
+        return s >= min || (x.topic !== null && near.has(x.topic)) ? s : null;
+      };
+      return { text, query, inScope, min, from, to, matches, topicCount: near.size };
     };
 
     app.get('/api/meaning/series', async (req: FastifyRequest<{ Querystring: Query }>) => {
-      const { text, query, inScope, min } = await scored(req.query);
+      const { text, query, inScope, matches, topicCount } = await scored(req.query);
       const weeks = [...new Set(inScope.map((x) => x.week))].sort();
       const at = new Map(weeks.map((w, i) => [w, i]));
       const points = weeks.map(() => ({ n: 0, N: 0, shops: 0 }));
@@ -71,7 +92,7 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       for (const x of inScope) {
         const p = points[at.get(x.week)!]!;
         p.N += 1;
-        if (dot(query, x.vec) >= min) {
+        if (matches(x) !== null) {
           p.n += 1;
           shops[at.get(x.week)!]!.add(x.shop ?? x.id);
         }
@@ -87,14 +108,14 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
         weeks,
         series: [{ key: 'meaning', label: `Means: ${text}`, app: '', kind: 'meaning', points }],
         related: [...near('themes', 'theme'), ...near('topics', 'topic')].filter((r) => r.similarity >= 0.35),
-        note: `Requests at least ${Math.round(min * 100)}% similar in meaning to the query, in any language.`,
+        note: topicCount > 0 ? `Requests in the ${topicCount} closest topic${topicCount === 1 ? '' : 's'}, plus any request that itself means the same, in any language.` : 'No topic is close to this query, so only requests that themselves mean the same are counted.',
       };
     });
 
     app.get('/api/meaning/conversations', async (req: FastifyRequest<{ Querystring: Query }>) => {
-      const { query, inScope, min } = await scored(req.query);
+      const { inScope, matches } = await scored(req.query);
       const week = String(req.query.week ?? '');
-      const hits = inScope.filter((x) => x.week === week).map((x) => ({ x, s: dot(query, x.vec) })).filter((h) => h.s >= min).sort((a, b) => b.s - a.s);
+      const hits = inScope.filter((x) => x.week === week).map((x) => ({ x, s: matches(x) })).filter((h): h is { x: Stored; s: number } => h.s !== null).sort((a, b) => b.s - a.s);
       const first = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 1');
       const meta = db.prepare("SELECT segment, rating, COALESCE(language, 'und') AS lang FROM conversations WHERE id = ?");
       return {

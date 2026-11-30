@@ -188,6 +188,11 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
     ),
   );
 
+  // On a phone the options fold away so the chart is the first thing under the query.
+  const bars = [...main.querySelectorAll(':scope > .bar')];
+  const active = state.apps.length + state.segments.length + state.langs.length + state.themes.length + state.topics.length + (state.meaning ? 1 : 0);
+  main.append(h('details', { class: 'tool filters', open: window.innerWidth > 640, 'data-testid': 'filters' }, h('summary', {}, active ? `Filters and options (${active} on)` : 'Filters and options'), h('div', { class: 'body' }, ...bars)));
+
   // ---- layout ----
   const chartEl = h('div', { id: 'chart', 'data-testid': 'chart' });
   const side = h('div', { class: 'side' });
