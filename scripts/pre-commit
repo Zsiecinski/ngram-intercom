@@ -34,6 +34,7 @@ check() {
 check "Intercom access token"   'dG9rO[A-Za-z0-9_=-]{20,}'
 check "Anthropic API key"       'sk-ant-[A-Za-z0-9_-]{20,}'
 check "OpenAI style key"        'sk-[A-Za-z0-9]{32,}'
+check "Shopify token"          'shp(at|ca|pa|ss|ua)_[A-Fa-f0-9]{32}'
 check "GitHub token"            '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}'
 check "GitHub fine grained PAT" 'github_pat_[A-Za-z0-9_]{30,}'
 check "AWS access key id"       'AKIA[0-9A-Z]{16}'

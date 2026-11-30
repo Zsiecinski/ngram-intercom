@@ -44,3 +44,48 @@ Choices made without asking, newest last. Each entry: what, why.
 - Created so far: system user `ngram`, `/etc/ngram-intercom/ngram.env` (600, owned by `ngram`, with a
   server-generated `HASH_SECRET`), `/var/lib/ngram-intercom`, and `/usr/local/bin/ngram-set-key`
   (hidden-input helper for adding keys, source in `scripts/set-key.sh`).
+
+## Phase 2 (confirmed by Zach on 2026-11-30)
+
+- **GDPR webhook email is excluded** (tag `gdpr_evey`): at enumeration with a `tag_ids NIN` search
+  filter and again at ingest through the `exclude` list in `config/apps.json`.
+- **App = `custom_attributes.Brand`**, then source URL host, app tags, Fin workflow name, contact
+  `Application`, team, then `unknown`.
+- **Shop = contact `shopify_domain`**, then contact `external_id`, then the conversation's
+  "Shopify Domain (confirmed)". One contact fetch per contact, cached in `contacts_cache` by hashed id.
+- **Plan** = contact "Shopify Plan" (`plan`) and "Latest Subscription" (`app_plan`), current values.
+- **Reverse proxy is nginx with certbot** (confirmed), not Caddy.
+- Admin names are never written to docs. Samples were deleted from the VPS after confirmation.
+
+## Phase 3
+
+- **Extra segment `fin_unresolved`.** Fin took part live, left no resolution state, and no human
+  replied. The brief's four segments had no honest home for these (about 15% of Fin conversations).
+- **Redaction runs before boilerplate hashing** (the brief lists them the other way round). Stored
+  line hashes and the post-backfill re-clean then work on the same redacted text, and no hash ever
+  depends on raw PII. Redaction still happens before anything is written.
+- **Boilerplate flags are sticky.** Once a line is removed from stored text it can no longer be
+  counted, so a flag is never cleared automatically. Line hashes ignore case, spacing and digits.
+- **FTS indexes a transformed copy of the text** (view `messages_fts_src`) in which each redaction
+  marker is one unusual token. Otherwise a chart query for "email" or "phone" would match every
+  `[EMAIL]` and `[PHONE]` marker. Stored text keeps the readable markers; snippets are mapped back.
+- **A conversation belongs to the week of its first merchant message** (`week` = Monday, UTC). A
+  phrase match anywhere in the conversation counts in that week. Numerator and denominator then use
+  the same unit, and a long thread is not counted in several weeks.
+- **`shop_key`** = shop domain, else `c:` + hashed contact, else `v:` + conversation id. Distinct
+  shop counts use it, so a sender with no known shop counts as one shop, not zero and not many.
+- **`weekly_totals` and `ngram_weekly` include rollup rows** with `app_key = '*'` (and
+  `segment = '*'`), because distinct shops cannot be summed across apps.
+- **N-grams may span punctuation and line breaks inside one message**, exactly like an FTS5 phrase
+  query, but never span two messages or a redaction marker.
+- **Name redaction is case-aware**: a full contact name matches in any case, a single name word only
+  in its capitalised or upper-case form, and common words are never treated as names.
+- **Phone-like = 9 to 15 digits** with optional separators, excluding date shapes. Longer digit runs
+  become `[TOKEN]`. Long Shopify numeric ids are therefore masked too, which is the safe side.
+- **Language** = Intercom's `Language` attribute, else local detection for text over 40 characters,
+  else `und`.
+- **Auto-reply and signature stripping apply to email conversations only.** Quoted-reply stripping
+  applies everywhere.
+- **Extra columns** beyond the brief: `day`, `shop_key`, `app_plan`, `excluded`, and three inputs
+  kept for `npm run remap` (`source_url_host`, `fin_source_title`, `contact_app`).
+- **Rating honors the `ignore_csat` tag** and is null when a rating was requested but not given.

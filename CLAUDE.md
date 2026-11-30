@@ -48,8 +48,10 @@ Run `npm run typecheck && npm run lint && npm test` before every commit.
 Merchant text is:
 
 - `conversation.source` body when `source.author.type` is `user`, `lead` or `contact`, plus
-- conversation parts with `part_type` = `comment` whose `author.type` is `user`, `lead` or `contact`
-  AND `author.from_ai_agent` is not true.
+- conversation parts with `part_type` = `comment` or `open` (a merchant reply that reopens a closed
+  conversation) whose `author.type` is `user`, `lead` or `contact` AND `author.from_ai_agent` is not true.
+
+Conversations tagged `gdpr_evey` (automated Shopify GDPR email, 94% of the workspace) are excluded.
 
 Everything else is excluded: admin, bot, team, Fin (`from_ai_agent` / `is_ai_answer`), notes,
 assignments and every system part type. Do not detect Fin by `author.type` alone. Unknown part types
