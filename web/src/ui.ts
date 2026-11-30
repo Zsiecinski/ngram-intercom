@@ -138,3 +138,52 @@ export const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English', de: 'German', nl: 'Dutch', es: 'Spanish', fr: 'French', pt: 'Portuguese', it: 'Italian', ja: 'Japanese', zh: 'Chinese',
   ko: 'Korean', pl: 'Polish', tr: 'Turkish', sv: 'Swedish', da: 'Danish', no: 'Norwegian', fi: 'Finnish', ru: 'Russian', ar: 'Arabic', he: 'Hebrew',
 };
+
+/**
+ * Requests a week as bars. The last bar is this week and carries its number; a dashed line marks
+ * the usual level. Every bar has its week and count as a tooltip.
+ */
+export function weekBars(series: Array<{ week: string; n: number }>, usual: number | null, tone: 'up' | 'down' | 'flat'): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const W = 340;
+  const H = 132;
+  const top = 22;
+  const bottom = 22;
+  const right = 64;
+  const el = (name: string, attrs: Record<string, string | number>, text?: string) => {
+    const node = document.createElementNS(ns, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const svg = el('svg', { class: 'weekbars', viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement;
+  const max = Math.max(1, usual ?? 0, ...series.map((p) => p.n));
+  const plotW = W - right;
+  const plotH = H - top - bottom;
+  const step = plotW / Math.max(1, series.length);
+  const barW = Math.min(26, step * 0.68);
+  const y = (v: number) => top + plotH - (v / max) * plotH;
+  const color = tone === 'up' ? '#a8421d' : tone === 'down' ? '#2d6a8a' : '#123b3a';
+  const last = series.length - 1;
+  svg.append(el('title', {}, `Requests a week: ${series.map((p) => `${shortDate(p.week)} ${p.n}`).join(', ')}${usual !== null ? `. Usual: about ${Math.round(usual)}` : ''}`));
+  svg.append(el('line', { x1: 0, x2: plotW, y1: top + plotH + 0.5, y2: top + plotH + 0.5, stroke: '#ddd5c6', 'stroke-width': 1 }));
+  series.forEach((p, i) => {
+    const x = i * step + (step - barW) / 2;
+    const h = Math.max(p.n > 0 ? 2 : 0, top + plotH - y(p.n));
+    const bar = el('rect', { x: x.toFixed(1), y: (top + plotH - h).toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: 2, fill: i === last ? color : '#cfd8d3' });
+    bar.append(el('title', {}, `Week of ${shortDate(p.week)}: ${p.n}`));
+    svg.append(bar);
+    if (i === last) svg.append(el('text', { x: (x + barW / 2).toFixed(1), y: (top + plotH - h - 5).toFixed(1), 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: color }, String(p.n)));
+  });
+  if (usual !== null && usual > 0) {
+    const yy = y(usual);
+    svg.append(el('line', { x1: 0, x2: plotW + 4, y1: yy.toFixed(1), y2: yy.toFixed(1), stroke: '#66716d', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
+    svg.append(el('text', { x: plotW + 8, y: (yy - 2).toFixed(1), 'font-size': 10.5, fill: '#66716d' }, 'usual'));
+    svg.append(el('text', { x: plotW + 8, y: (yy + 10).toFixed(1), 'font-size': 11.5, 'font-weight': 600, fill: '#1c2422' }, `about ${Math.round(usual)}`));
+  }
+  if (series.length > 1) {
+    svg.append(el('text', { x: step / 2, y: H - 6, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#66716d' }, shortDate(series[0]!.week)));
+    svg.append(el('text', { x: last * step + step / 2, y: H - 6, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 600, fill: '#1c2422' }, 'this week'));
+  }
+  return svg;
+}

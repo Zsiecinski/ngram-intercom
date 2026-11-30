@@ -69,6 +69,11 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         what: d.what, why: d.why, handling: d.handling.text, gap: { status: d.gap.status, text: d.gap.text, articles: d.gap.articles.slice(0, 2) },
         signals: d.signals.map((s) => ({ kind: s.kind, tag: s.tag })),
         numbers: { week: d.numbers.week.n, shops: d.numbers.week.shops, expected: d.numbers.expected, window: d.numbers.window.n, windowWeeks: d.numbers.windowWeeks, small: d.numbers.small },
+        stats: {
+          windowWeeks: d.numbers.windowWeeks, requests: d.numbers.window.n, fin: d.numbers.window.fin, escalated: d.numbers.window.escalated, finRate: d.handling.finRate, finBase: d.handling.finBaseRate,
+          rated: d.numbers.window.rated, csat: d.handling.csat, csatBase: d.handling.csatBase, repeats: d.numbers.window.repeats, repeatRate: d.handling.repeatRate, repeatBase: d.handling.repeatBaseRate,
+          noReply: d.numbers.window.noReply, humanOnly: d.numbers.window.humanOnly,
+        },
         series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,
         theme: d.theme, lang: d.lang, level: d.level, topics: d.topics.slice(0, 5), examples,
         written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url } : null,

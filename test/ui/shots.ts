@@ -31,6 +31,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     console.log(name, tab, 'horizontal overflow px:', overflow, 'cards:', await page.locator('[data-testid="insight"]').count());
     await page.screenshot({ path: `test-results/home-${name}-${tab}.png`, fullPage: name === 'desktop' });
+    if (tab === 'evey') await page.locator('[data-testid="insight"]').last().screenshot({ path: `test-results/card-${name}.png` });
   }
 }
 await browser.close();

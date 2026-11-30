@@ -139,6 +139,7 @@ export interface Insight {
   gap: { status: string; text: string; articles: Array<{ title: string; url: string | null; locale: string | null; requests: number }> };
   signals: Array<{ kind: string; tag: string }>;
   numbers: { week: number; shops: number; expected: number; window: number; windowWeeks: number; small: boolean };
+  stats: { windowWeeks: number; requests: number; fin: number; escalated: number; finRate: number | null; finBase: number | null; rated: number; csat: number | null; csatBase: number | null; repeats: number; repeatRate: number | null; repeatBase: number | null; noReply: number; humanOnly: number };
   series: Array<{ week: string; n: number }>;
   scope: 'week' | 'window';
   conversations: number;

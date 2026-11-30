@@ -1,7 +1,7 @@
 import { api, type Insight, type InsightFeed, qs } from './api';
 import type { Shell } from './main';
 import { renderPhrases } from './phrases';
-import { addDays, ago, clear, h, LANGUAGE_NAMES, num, SEGMENT_NAMES, shortDate, sparkline } from './ui';
+import { addDays, ago, clear, h, LANGUAGE_NAMES, num, SEGMENT_NAMES, shortDate, weekBars } from './ui';
 
 const CONFIDENCE: Record<string, string> = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' };
 
@@ -120,10 +120,23 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
       el.append(h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.written?.nextStep || i.action.text), open);
       return el;
     }
-    el.append(h('div', { class: 'trend' }, sparkline(i.series.map((p) => p.n), i.kind === 'falling' ? '#2d6a8a' : '#123b3a'), h('span', { class: 'muted small' }, `${i.series.length} weeks: ${i.series.map((p) => p.n).join(', ')}`)));
+    // Trend: one bar a week against the usual level, then how these requests were handled.
+    const thisWeek = i.series[i.series.length - 1]?.n ?? 0;
+    const usual = i.level === 'language' || i.numbers.expected <= 0 ? null : i.numbers.expected;
+    const tone = usual === null ? 'flat' : thisWeek > usual * 1.1 ? 'up' : thisWeek < usual * 0.9 ? 'down' : 'flat';
+    el.append(h('figure', { class: 'trend' }, h('figcaption', { class: 'muted small' }, `Requests a week, last ${i.series.length} weeks`), weekBars(i.series, usual, tone)));
+    const s = i.stats;
+    const pc = (x: number | null) => (x === null ? '' : `${Math.round(x * 100)}%`);
+    const tile = (label: string, value: string, sub: string, state: '' | 'bad' | 'good' = '') => h('div', { class: `tile ${state}` }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), h('div', { class: 'tile-sub' }, sub));
+    const tiles = h('div', { class: 'tiles' });
+    if (s.fin > 0 && s.finRate !== null) tiles.append(tile('Fin handed to a person', pc(s.finRate), `${s.escalated} of ${s.fin}${s.finBase !== null ? `, usual ${pc(s.finBase)}` : ''}`, s.finBase !== null && s.finRate - s.finBase >= 0.1 ? 'bad' : s.finBase !== null && s.finBase - s.finRate >= 0.1 ? 'good' : ''));
+    else tiles.append(tile('Fin', 'Not involved', `${s.requests} requests`));
+    tiles.append(s.rated > 0 && s.csat !== null ? tile('CSAT', s.csat.toFixed(1), `${s.rated} rating${s.rated === 1 ? '' : 's'}${s.csatBase !== null ? `, usual ${s.csatBase.toFixed(1)}` : ''}`, s.csatBase !== null && s.csatBase - s.csat >= 0.5 ? 'bad' : '') : tile('CSAT', 'No ratings', `in ${s.windowWeeks} weeks`));
+    if (i.level === 'theme') tiles.append(tile('Came back within 14 days', s.repeats > 0 ? pc(s.repeatRate) : 'None', `${s.repeats} of ${s.requests}${s.repeatBase !== null ? `, usual ${pc(s.repeatBase)}` : ''}`, s.repeatRate !== null && s.repeatBase !== null && s.repeats >= 3 && s.repeatRate >= 2 * s.repeatBase ? 'bad' : ''));
+    else tiles.append(tile('No reply', String(s.noReply), `of ${s.requests} requests`));
+    el.append(h('div', { class: 'muted small tiles-head' }, `How they were handled, last ${s.windowWeeks} weeks`), tiles);
     const rows = h('dl', { class: 'facts' });
     const fact = (name: string, value: Array<Node | string | null>) => rows.append(h('dt', {}, name), h('dd', {}, ...value));
-    fact('Handling', [i.handling]);
     fact('Why', [h('ul', {}, i.written?.cause ? h('li', {}, i.written.cause) : null, ...i.why.map((w) => h('li', {}, w)))]);
     if (i.gap.text) {
       const url = i.written ? i.written.articleUrl : i.gap.articles[0]?.url;

@@ -269,3 +269,22 @@ table.feed td:first-child { overflow-wrap: anywhere; }
 .brief li::marker { color: #d9a441; }
 .insights > header h2 { font-size: 17px; }
 .facts dt { text-transform: none; font-weight: 600; }
+
+/* ---- trend bars and handling tiles ---- */
+figure.trend { display: block; margin: 12px 0 4px; }
+figure.trend figcaption { margin-bottom: 2px; }
+.weekbars { display: block; width: 100%; max-width: 440px; height: auto; font-family: inherit; }
+.tiles-head { margin: 10px 0 6px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; background: #fbf8f1; min-width: 0; }
+.tile-label { font-size: 11.5px; color: var(--muted); line-height: 1.25; min-height: 2.5em; }
+.tile-value { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+.tile-sub { font-size: 11.5px; color: var(--muted); line-height: 1.3; margin-top: 2px; }
+.tile.bad { border-color: #e6b9a8; background: #fbeee8; }
+.tile.bad .tile-value { color: var(--up); }
+.tile.good .tile-value { color: #2f5a27; }
+@media (max-width: 640px) {
+  .tile { padding: 8px; }
+  .tile-value { font-size: 19px; }
+  .tile-label, .tile-sub { font-size: 12px; }
+}
