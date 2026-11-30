@@ -2,7 +2,7 @@ import { detect } from 'tinyld';
 import type { Db } from '../db/schema.js';
 import type { ConversationDetail } from '../intercom/types.js';
 import type { AppMatcher, AppRuleInput } from './apps.js';
-import { bodyToText, isAutoReply, removeBoilerplate, stripQuotedReplies, stripSignature, textHash } from './clean.js';
+import { bodyToText, isAutoReply, removeBoilerplate, stripFormMetadata, stripQuotedReplies, stripSignature, textHash } from './clean.js';
 import { bodyFingerprint, decideKind, extractKindFeatures, HEAVY_CONTACT_MIN, type Kind } from './kind.js';
 import { deriveSegment, extractMerchantMessages, finParticipatedLive, type Segment } from './merchant.js';
 import { buildNamePatterns, hashContactId, redact } from './redact.js';
@@ -191,7 +191,7 @@ export function processConversation(
   const dropped = { autoReplies: 0, empty: 0, redactedParts: extracted.redactedParts };
   for (const raw of extracted.messages) {
     let text = bodyToText(raw.body);
-    text = stripQuotedReplies(text);
+    text = stripFormMetadata(stripQuotedReplies(text));
     if (isEmail) {
       text = stripSignature(text);
       if (isAutoReply(text, raw.isSource ? conv.source?.subject : null)) {

@@ -3,7 +3,7 @@
 import type { Db } from '../db/schema.js';
 import { CORPUS } from '../ingest/aggregate.js';
 import { textHash } from '../ingest/clean.js';
-import { type AnyLists, conversationGrams, resolveLists, type WordLists } from '../ingest/ngrams.js';
+import { type AnyLists, conversationGrams, resolveLists, stripGreetingsAndSignoffs, type WordLists } from '../ingest/ngrams.js';
 import { center, type Cluster, dot, fitClusters, meanVector, nearest, type Vec } from './cluster.js';
 import { type Embedder, fromInt8, requestText, toInt8 } from './embed.js';
 
@@ -48,13 +48,16 @@ const MEAN_KEY = (model: string) => `embed_mean:${model}`;
 // ---- embeddings -------------------------------------------------------------
 
 /** Embeds every merchant request that has no vector yet, or whose opening text changed. */
-export async function embedPending(db: Db, embedder: Embedder, opts: { batch?: number; onProgress?: (done: number, total: number) => void; shouldStop?: () => boolean } = {}): Promise<{ embedded: number; skipped: number; total: number }> {
-  const convs = db.prepare(`SELECT c.id, e.text_hash AS have, e.model FROM conversations c LEFT JOIN embeddings e ON e.conversation_id = c.id WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')}`).all() as Array<{ id: string; have: string | null; model: string | null }>;
-  const msgs = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 3');
+export async function embedPending(db: Db, embedder: Embedder, opts: { lists?: AnyLists; batch?: number; onProgress?: (done: number, total: number) => void; shouldStop?: () => boolean } = {}): Promise<{ embedded: number; skipped: number; total: number }> {
+  const convs = db.prepare(`SELECT c.id, COALESCE(c.language, 'und') AS lang, e.text_hash AS have, e.model FROM conversations c LEFT JOIN embeddings e ON e.conversation_id = c.id WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')}`).all() as Array<{ id: string; lang: string; have: string | null; model: string | null }>;
+  const msgs = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 4');
   const todo: Array<{ id: string; text: string; hash: string }> = [];
   let skipped = 0;
   for (const c of convs) {
-    const text = requestText((msgs.all(c.id) as Array<{ text: string }>).map((m) => m.text));
+    // Greetings and sign-offs say nothing about the subject, so they are left out of the vector.
+    const raw = (msgs.all(c.id) as Array<{ text: string }>).map((m) => m.text);
+    const l = opts.lists ? resolveLists(opts.lists, c.lang) : null;
+    const text = requestText(l ? raw.map((m) => stripGreetingsAndSignoffs(m, l)).filter((m) => m.length > 0) : raw);
     if (text.length < 8) {
       skipped += 1;
       continue;
@@ -89,23 +92,51 @@ interface Loaded {
   vectors: Vec[];
 }
 
-function corpusMean(db: Db, model: string, recompute = false): Vec | null {
+/** A language needs this many embedded requests to get its own mean. Smaller ones use the overall mean. */
+const LANGUAGE_MEAN_MIN = 40;
+
+interface Means {
+  all: Vec;
+  byLang: Map<string, Vec>;
+}
+
+/**
+ * The mean vector overall and per language. A small multilingual model puts every German request
+ * near every other German request whatever the subject. Subtracting the mean of the request's own
+ * language removes that "this is German" direction, so requests group by subject across languages.
+ */
+function corpusMeans(db: Db, model: string, recompute = false): Means | null {
   const row = db.prepare('SELECT value FROM sync_state WHERE key = ?').get(MEAN_KEY(model)) as { value: string } | undefined;
-  if (row && !recompute) return bufferToF32(Buffer.from(JSON.parse(row.value) as string, 'base64'));
-  const all = (db.prepare('SELECT vec FROM embeddings WHERE model = ?').all(model) as Array<{ vec: Buffer }>).map((r) => fromInt8(r.vec));
-  if (all.length === 0) return null;
-  const mean = meanVector(all);
-  db.prepare('INSERT INTO sync_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(MEAN_KEY(model), JSON.stringify(f32ToBuffer(mean).toString('base64')), Math.floor(Date.now() / 1000));
-  return mean;
+  if (row && !recompute) {
+    const stored = JSON.parse(row.value) as { all: string; byLang: Record<string, string> };
+    if (stored && typeof stored === 'object' && stored.all) {
+      return { all: bufferToF32(Buffer.from(stored.all, 'base64')), byLang: new Map(Object.entries(stored.byLang).map(([l, b]) => [l, bufferToF32(Buffer.from(b, 'base64'))])) };
+    }
+  }
+  const rows = db.prepare("SELECT COALESCE(c.language, 'und') AS lang, e.vec FROM embeddings e JOIN conversations c ON c.id = e.conversation_id WHERE e.model = ?").all(model) as Array<{ lang: string; vec: Buffer }>;
+  if (rows.length === 0) return null;
+  const groups = new Map<string, Vec[]>();
+  const everything: Vec[] = [];
+  for (const r of rows) {
+    const v = fromInt8(r.vec);
+    everything.push(v);
+    const list = groups.get(r.lang);
+    if (list) list.push(v);
+    else groups.set(r.lang, [v]);
+  }
+  const means: Means = { all: meanVector(everything), byLang: new Map() };
+  for (const [lang, list] of groups) if (list.length >= LANGUAGE_MEAN_MIN) means.byLang.set(lang, meanVector(list));
+  const value = JSON.stringify({ all: f32ToBuffer(means.all).toString('base64'), byLang: Object.fromEntries([...means.byLang].map(([l, v]) => [l, f32ToBuffer(v).toString('base64')])) });
+  db.prepare('INSERT INTO sync_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(MEAN_KEY(model), value, Math.floor(Date.now() / 1000));
+  return means;
 }
 
-function load(db: Db, model: string, mean: Vec, where: string, params: unknown[] = []): Loaded {
+function load(db: Db, model: string, means: Means, where: string, params: unknown[] = []): Loaded {
   const rows = db
-    .prepare(`SELECT c.id, e.vec FROM conversations c JOIN embeddings e ON e.conversation_id = c.id WHERE e.model = ? AND ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND ${where} ORDER BY c.id`)
-    .all(model, ...params) as Array<{ id: string; vec: Buffer }>;
-  return { ids: rows.map((r) => r.id), vectors: rows.map((r) => center(fromInt8(r.vec), mean)) };
+    .prepare(`SELECT c.id, COALESCE(c.language, 'und') AS lang, e.vec FROM conversations c JOIN embeddings e ON e.conversation_id = c.id WHERE e.model = ? AND ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND ${where} ORDER BY c.id`)
+    .all(model, ...params) as Array<{ id: string; lang: string; vec: Buffer }>;
+  return { ids: rows.map((r) => r.id), vectors: rows.map((r) => center(fromInt8(r.vec), means.byLang.get(r.lang) ?? means.all)) };
 }
-
 // ---- topics -----------------------------------------------------------------
 
 function percentile(values: number[], q: number): number {
@@ -145,7 +176,7 @@ export interface FitResult {
 
 /** Builds topics from scratch for every app with enough requests. Ids change: use only for a first fit or a reset. */
 export function fitTopics(db: Db, model: string, now: number, p: TopicParams = TOPIC_PARAMS): FitResult {
-  const mean = corpusMean(db, model, true);
+  const mean = corpusMeans(db, model, true);
   const result: FitResult = { apps: {}, topics: 0, assigned: 0, conversations: 0 };
   if (!mean) return result;
   db.transaction(() => {
@@ -178,7 +209,7 @@ export function fitTopics(db: Db, model: string, now: number, p: TopicParams = T
  * Existing topics keep their id and centre, which is what makes "week 3 of this issue" possible.
  */
 export function assignAndDiscover(db: Db, model: string, now: number, p: TopicParams = TOPIC_PARAMS): { assigned: number; newTopics: number; unassigned: number } {
-  const mean = corpusMean(db, model);
+  const mean = corpusMeans(db, model);
   if (!mean) return { assigned: 0, newTopics: 0, unassigned: 0 };
   const topics = db.prepare("SELECT id, app_key, centroid, radius FROM topics WHERE status != 'retired'").all() as Array<{ id: number; app_key: string; centroid: Buffer; radius: number }>;
   const byApp = new Map<string, Array<{ id: number; centroid: Vec; radius: number }>>();

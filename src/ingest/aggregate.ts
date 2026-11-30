@@ -1,10 +1,10 @@
 import type { Db } from '../db/schema.js';
-import { boilerplateCandidates, normalizeLine, removeBoilerplate, textHash } from './clean.js';
+import { boilerplateCandidates, echoKey, normalizeLine, removeBoilerplate, stripFormMetadata, stripQuotedReplies, textHash } from './clean.js';
 
 export const BOILERPLATE_LONG_LEN = 40;
 export const BOILERPLATE_LONG_MIN_CONVS = 5;
 import { bodyFingerprint, decideKind, extractKindFeatures, HEAVY_CONTACT_MIN, type KindContext, type KindFeatures, refreshRequestSignals } from './kind.js';
-import { type AnyLists, conversationGrams, resolveLists } from './ngrams.js';
+import { type AnyLists, conversationGrams, resolveLists, tokenize } from './ngrams.js';
 import { redact } from './redact.js';
 
 /**
@@ -20,7 +20,7 @@ export function recleanMessages(db: Db): { scanned: number; changed: number; rem
     const remove = db.prepare('DELETE FROM messages WHERE rid = ?');
     for (const m of db.prepare('SELECT rid, conversation_id AS cid, text FROM messages').all() as Array<{ rid: number; cid: string; text: string }>) {
       result.scanned += 1;
-      const cleaned = redact(removeBoilerplate(redact(m.text), boilerplate));
+      const cleaned = redact(removeBoilerplate(redact(stripFormMetadata(stripQuotedReplies(m.text))), boilerplate));
       if (cleaned === m.text) continue;
       touched.add(m.cid);
       if (/[\p{L}\p{N}]/u.test(cleaned)) {
@@ -161,8 +161,12 @@ export function loadBoilerplate(db: Db): Set<string> {
  * `minConvs` conversations as boilerplate (the flag is sticky), then removes those lines from stored
  * messages. Returns the weeks whose aggregates are stale.
  */
-export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMinConvs = BOILERPLATE_LONG_MIN_CONVS): { flagged: number; messagesChanged: number; weeks: string[] } {
+/** A content-free whole message seen in this many conversations is a button echo. */
+export const ECHO_MIN_CONVS = 30;
+
+export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMinConvs = BOILERPLATE_LONG_MIN_CONVS, lists?: AnyLists): { flagged: number; messagesChanged: number; weeks: string[] } {
   const counts = new Map<string, { count: number; line: string }>();
+  const echoes = new Map<string, { count: number; line: string }>();
   let currentConv = '';
   let seen = new Set<string>();
   const all = db.prepare('SELECT conversation_id AS cid, text FROM messages ORDER BY conversation_id').iterate() as IterableIterator<{ cid: string; text: string }>;
@@ -177,6 +181,23 @@ export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMi
       const entry = counts.get(hash);
       if (entry) entry.count += 1;
       else counts.set(hash, { count: 1, line });
+    }
+    // Whole short messages, to find button echoes ("Proceed", "This was helpful", "Talk to a human").
+    const key = echoKey(m.text);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      const entry = echoes.get(key);
+      if (entry) entry.count += 1;
+      else echoes.set(key, { count: 1, line: m.text.replace(/\n+/g, ' ').trim() });
+    }
+  }
+  // An echo is flagged only when it is common AND carries no topic word. A common short message
+  // that names a subject ("size chart not showing", often a menu choice) is real signal and stays.
+  if (lists) {
+    const l = resolveLists(lists, 'en');
+    const empty = (t: string) => /^[0-9]+$/.test(t) || l.stopwords.has(t) || l.politeness.has(t) || l.filler.has(t) || l.greetings.has(t) || l.signoffs.has(t);
+    for (const [key, entry] of echoes) {
+      if (entry.count >= ECHO_MIN_CONVS && tokenize(entry.line).every(empty)) counts.set(key, { count: Math.max(entry.count, minConvs + 1), line: entry.line });
     }
   }
 

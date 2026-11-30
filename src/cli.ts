@@ -98,7 +98,7 @@ async function moversCommand(opts: Record<string, string>): Promise<Record<strin
     if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
     if (opts['rebuild-boilerplate'] === 'true') {
       const { rebuildBoilerplate } = await import('./ingest/aggregate.js');
-      const b = rebuildBoilerplate(db, config.boilerplateMinConvs, now(), config.boilerplateLongMinConvs);
+      const b = rebuildBoilerplate(db, config.boilerplateMinConvs, now(), config.boilerplateLongMinConvs, lists);
       console.error(JSON.stringify({ boilerplateFlagged: b.flagged, messagesChanged: b.messagesChanged }));
       opts.reclean = 'true';
     }
@@ -271,7 +271,7 @@ async function main(argv: string[]): Promise<number> {
     const t0 = Date.now();
     const embedder = await createLocalEmbedder(config.dataDir);
     const stop = stopSignal();
-    const embedded = await embedPending(db, embedder, { shouldStop: stop, onProgress: (done, total) => { if (done % 2000 < 16) logger.info({ done, total }, 'embedding'); } });
+    const embedded = await embedPending(db, embedder, { lists: wordListsByLanguage('config'), shouldStop: stop, onProgress: (done, total) => { if (done % 2000 < 16) logger.info({ done, total }, 'embedding'); } });
     const tEmbed = Date.now();
     const have = (db.prepare('SELECT COUNT(*) AS n FROM topics').get() as { n: number }).n;
     const fit = opts.refit === 'true' || have === 0 ? fitTopics(db, embedder.model, now) : null;

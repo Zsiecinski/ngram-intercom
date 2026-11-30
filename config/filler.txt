@@ -125,3 +125,22 @@ oui
 ja
 nein
 non
+# button echoes and feedback clicks
+helpful
+useful
+nuttig
+util
+fue
+foi
+isto
+esto
+dit
+real
+falar
+humano
+humana
+persoon
+medewerker
+mensch
+mitarbeiter
+persona

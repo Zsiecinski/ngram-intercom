@@ -178,7 +178,7 @@ export function rebuildDerived(deps: SyncDeps, weeks?: string[], opts: { boilerp
   let messagesRecleaned = 0;
   let target = weeks;
   if (opts.boilerplate) {
-    const b = rebuildBoilerplate(db, config.boilerplateMinConvs, now, config.boilerplateLongMinConvs);
+    const b = rebuildBoilerplate(db, config.boilerplateMinConvs, now, config.boilerplateLongMinConvs, lists);
     boilerplateFlagged = b.flagged;
     messagesRecleaned = b.messagesChanged;
     if (b.messagesChanged > 0) target = undefined; // text changed across the corpus: rebuild everything

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { openDb, restoreMarkers } from '../src/db/schema.js';
 import { loadBoilerplate, rebuildBoilerplate, rebuildNgramWeekly, rebuildWeeklyTotals } from '../src/ingest/aggregate.js';
 import { AppMatcher } from '../src/ingest/apps.js';
-import { bodyToText, isAutoReply, lineHash, removeBoilerplate, stripQuotedReplies, stripSignature } from '../src/ingest/clean.js';
+import { bodyToText, isAutoReply, lineHash, removeBoilerplate, stripFormMetadata, stripQuotedReplies, stripSignature } from '../src/ingest/clean.js';
 import { htmlToText } from '../src/ingest/html.js';
 import { deriveSegment, extractMerchantMessages } from '../src/ingest/merchant.js';
 import { conversationGrams, hasContentToken, stripGreetingsAndSignoffs, tokenize } from '../src/ingest/ngrams.js';
@@ -107,6 +107,31 @@ describe('cleaning', () => {
     expect(stripQuotedReplies('reply line\n> quoted line\nanother reply')).toBe('reply line\nanother reply');
     expect(stripQuotedReplies('From: my supplier I get the sizes\nand they are wrong')).toBe('From: my supplier I get the sizes\nand they are wrong');
     expect(stripQuotedReplies('On my store the chart wrote nothing useful')).toBe('On my store the chart wrote nothing useful');
+  });
+
+  it('strips a mail header block that has no From line, and contact-form footers', () => {
+    expect(stripQuotedReplies('Please check again.\n\nSent: Monday, February 3, 2026 10:12 AM\nTo: Support\nSubject: Re: event tickets\n\nold text')).toBe('Please check again.');
+    expect(stripQuotedReplies('Reply here\n*From:* Support Team\n*Sent:* 3 March 2026\n*To:* me\nolder')).toBe('Reply here');
+    expect(stripQuotedReplies('Date: the 5th works for me\nplease confirm')).toBe('Date: the 5th works for me\nplease confirm');
+    const form = 'My tickets do not show the seat number.\n\nDate: April 3, 2026\nTime: 4:15 pm\nPage URL: [URL:example.com]\nUser Agent: Mozilla 5.0\nRemote IP: [URL:ip-address]';
+    expect(stripFormMetadata(form)).toBe('My tickets do not show the seat number.');
+    expect(stripFormMetadata('Date: May 4 is when the event starts\nCan I change it?')).toBe('Date: May 4 is when the event starts\nCan I change it?');
+  });
+
+  it('drops content-free button echoes but keeps common short messages that name a subject', () => {
+    const db = openDb(':memory:');
+    const add = (id: string, parts: string[]) => upsertConversation(db, processConversation(conv({ id, contactId: `e${id}`, sourceBody: parts[0]!, parts: parts.slice(1).map((p, i) => part('comment', user(), p, T0 + 10 + i)) }), null, ctx()));
+    for (let i = 0; i < 32; i++) add(`a${i}`, [`my popup looks wrong case ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 3) % 26))}`, 'Proceed', 'This was helpful']);
+    for (let i = 0; i < 32; i++) add(`b${i}`, ['Chart not showing', `details ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 5) % 26))}`]);
+    const result = rebuildBoilerplate(db, 25, T0, 5, lists);
+    expect(result.messagesChanged).toBe(64);
+    expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text IN ('Proceed', 'This was helpful')").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text = 'Chart not showing'").get()).toEqual({ n: 32 });
+    expect(db.prepare("SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH 'proceed'").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT merchant_msg_count n FROM conversations WHERE id = 'a0'").get()).toEqual({ n: 1 });
+    // new conversations are cleaned at ingest with the stored set
+    const p = processConversation(conv({ sourceBody: 'the chart is cut off on mobile', parts: [part('comment', user(), 'proceed')] }), null, ctx({ boilerplate: loadBoilerplate(db) }));
+    expect(p.messages.map((x) => x.text)).toEqual(['the chart is cut off on mobile']);
   });
 
   it('strips signatures but keeps the sign-off line', () => {

@@ -47,6 +47,24 @@ function isFromHeaderBlock(lines: string[], index: number): boolean {
   return false;
 }
 
+const SENT_HEADER_RE = /^\W*(?:sent|date|gesendet|datum|verzonden|enviado|envoy[ée]|inviato)\W*:\s*\S/i;
+const TO_SUBJECT_RE = /^\W*(?:to|subject|cc|an|betreff|aan|onderwerp|para|asunto|objet|oggetto)\W*:/i;
+
+const FORM_META_RE = /^\W*(?:remote ip|ip address|ip|user agent|browser|referr?er|page url|url|submitted (?:on|from|at)|form (?:name|id)|date|time|powered by)\W*:\s*\S/i;
+const FORM_META_STRONG_RE = /^\W*(?:remote ip|ip address|user agent)\W*:/i;
+
+/**
+ * Removes the footer a website contact form adds to the mail it sends ("Date: ...", "Remote IP:
+ * ...", "User Agent: ..."). Only when the block is clearly a form footer: at least two such lines,
+ * one of them an IP or user agent line.
+ */
+export function stripFormMetadata(text: string): string {
+  const lines = text.split('\n');
+  const meta = lines.map((l) => FORM_META_RE.test(l.trim()));
+  if (meta.filter(Boolean).length < 2 || !lines.some((l) => FORM_META_STRONG_RE.test(l.trim()))) return text;
+  return lines.filter((_, i) => !meta[i]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** Removes quoted earlier messages: everything from the first quote header, and any ">" lines. */
 export function stripQuotedReplies(text: string): string {
   const lines = text.split('\n');
@@ -56,6 +74,13 @@ export function stripQuotedReplies(text: string): string {
     if (!line) continue;
     // "On <date> <person>" can wrap: join with the next line before testing.
     const joined = /^on\b/i.test(line) && !/wrote:?$/i.test(line) && lines[i + 1] ? `${line} ${lines[i + 1]!.trim()}` : line;
+    // A mail header block that lost its "From:" line (or has it in another form): "Sent: ..."
+    // or "Date: ..." directly followed by "To:" or "Subject:". Seen on real data as a topic
+    // made of month names.
+    if (SENT_HEADER_RE.test(line) && lines.slice(i + 1, i + 4).some((l) => TO_SUBJECT_RE.test(l.trim()))) {
+      cut = i > 0 && /^\W*(?:from|von|de|van)\b/i.test(lines[i - 1]!.trim()) ? i - 1 : i;
+      break;
+    }
     const idx = QUOTE_HEADERS.findIndex((re) => re.test(line) || re.test(joined));
     if (idx === -1) continue;
     const isFrom = idx === QUOTE_HEADERS.length - 1;
@@ -145,8 +170,20 @@ export function boilerplateCandidates(text: string): Array<{ hash: string; line:
   return out;
 }
 
+/** Whole messages up to this length can be button echoes ("Proceed", "This was helpful"). */
+export const ECHO_MAX_LEN = 60;
+
+/** Key under which a whole short message is flagged as a button echo. */
+export function echoKey(text: string): string | null {
+  const norm = normalizeLine(text.replace(/\n+/g, ' '));
+  return norm.length > 0 && norm.length <= ECHO_MAX_LEN ? `m:${lineHash(norm)}` : null;
+}
+
 export function removeBoilerplate(text: string, boilerplate: ReadonlySet<string>): string {
   if (boilerplate.size === 0) return text;
+  // A whole message that is a known content-free button echo goes away entirely.
+  const echo = echoKey(text);
+  if (echo && boilerplate.has(echo)) return '';
   return text
     .split('\n')
     .filter((raw) => {
