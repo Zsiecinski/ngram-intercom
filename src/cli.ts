@@ -171,6 +171,18 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'verify') {
+    const { verifyAutoReplies, verifyLocal, verifySpotCheck } = await import('./verify.js');
+    const live = opts.live === 'true' || opts['auto-replies'] !== undefined;
+    const deps = syncDeps(loadConfig(process.env, { requireSecrets: live }));
+    const out: Record<string, unknown> = { local: verifyLocal(deps.db) };
+    if (opts.live === 'true') out.spotCheck = await verifySpotCheck(deps, Number(opts.sample ?? 20));
+    if (opts['auto-replies'] !== undefined) out.autoReplies = await verifyAutoReplies(deps, Number(opts['auto-replies'] === 'true' ? 150 : opts['auto-replies']));
+    console.log(JSON.stringify(out, null, 2));
+    deps.db.close();
+    return 0;
+  }
+
   if (!name || !(name in planned)) {
     console.error('Usage: tsx src/cli.ts <command> [--flags]\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
@@ -179,6 +191,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'remap'.padEnd(18)} reapply config/apps.json to stored conversations`);
     console.error(`  ${'movers'.padEnd(18)} score the feed (--week=YYYY-MM-DD --no-classify --confirm-classifier --rebuild-ngrams)`);
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
+    console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }
