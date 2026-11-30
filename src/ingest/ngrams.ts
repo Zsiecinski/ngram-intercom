@@ -21,6 +21,32 @@ function readList(dir: string, file: string): Set<string> {
   return out;
 }
 
+/** Word lists for one language, or a function that returns them per language. */
+export type ListsFor = (lang: string) => WordLists;
+export type AnyLists = WordLists | ListsFor;
+
+export function resolveLists(lists: AnyLists, lang: string): WordLists {
+  return typeof lists === 'function' ? lists(lang) : lists;
+}
+
+/**
+ * Per-language lists: the shared lists plus `stopwords.<lang>.txt` when that file exists.
+ * Results are cached, so this is cheap to call for every conversation.
+ */
+export function wordListsByLanguage(dir = 'config'): ListsFor {
+  const base = loadWordLists(dir);
+  const cache = new Map<string, WordLists>();
+  return (lang: string) => {
+    let lists = cache.get(lang);
+    if (!lists) {
+      const extra = /^[a-z]{2,3}$/.test(lang) ? readList(dir, `stopwords.${lang}.txt`) : new Set<string>();
+      lists = extra.size ? { ...base, stopwords: new Set([...base.stopwords, ...extra]) } : base;
+      cache.set(lang, lists);
+    }
+    return lists;
+  };
+}
+
 /** Loads the editable lists in config/. One entry per line, "#" starts a comment. */
 export function loadWordLists(dir = 'config'): WordLists {
   return {

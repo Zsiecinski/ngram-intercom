@@ -1,6 +1,6 @@
 import type { Db } from '../db/schema.js';
 import { ALL } from '../ingest/aggregate.js';
-import type { WordLists } from '../ingest/ngrams.js';
+import { type AnyLists, resolveLists, type WordLists } from '../ingest/ngrams.js';
 import { runSeries, type SeriesOptions } from '../query/engine.js';
 import { gramToQuery, parseQuery } from '../query/parser.js';
 import { collapseOverlaps, evenness, type MoversParams, poissonLowerTail, scoreGram } from './score.js';
@@ -380,7 +380,7 @@ export interface RunOptions {
 }
 
 /** Computes and stores the feed for every language, the All tab and every app tab. */
-export function runMovers(db: Db, lists: WordLists, p: MoversParams, opts: RunOptions): { week: string; langs: string[]; rows: Record<string, { rising: number; new: number; falling: number; hidden: number }>; functionWords: Record<string, number>; candidates: string[] } {
+export function runMovers(db: Db, lists: AnyLists, p: MoversParams, opts: RunOptions): { week: string; langs: string[]; rows: Record<string, { rising: number; new: number; falling: number; hidden: number }>; functionWords: Record<string, number>; candidates: string[] } {
   const weeks = trailingWeeks(opts.week, p.historyWeeks);
   const langs = opts.langs ?? feedLanguages(db, opts.week, p);
   const rows: Record<string, { rising: number; new: number; falling: number; hidden: number }> = {};
@@ -391,7 +391,7 @@ export function runMovers(db: Db, lists: WordLists, p: MoversParams, opts: RunOp
     const context = loadLanguageContext(db, weeks, lang, p);
     functionWords[lang] = context.functionWords.size;
     for (const app of [ALL, ...opts.apps]) {
-      const result = computeMovers(db, opts.week, app, lang, lists, p, context);
+      const result = computeMovers(db, opts.week, app, lang, resolveLists(lists, lang), p, context);
       storeMovers(db, result, p, opts.now);
       if (!result.enoughHistory) continue;
       rows[`${lang}:${app}`] = { rising: result.lists.rising.length, new: result.lists.new.length, falling: result.lists.falling.length, hidden: result.hidden.length };

@@ -2,7 +2,7 @@
 import { loadConfig } from '../config.js';
 import { dbPath, openDb } from '../db/schema.js';
 import { loadAppsConfig, syncAppsToDb } from '../ingest/apps.js';
-import { loadWordLists } from '../ingest/ngrams.js';
+import { wordListsByLanguage } from '../ingest/ngrams.js';
 import { buildApp } from './app.js';
 import { moversRoutes } from './movers-routes.js';
 import { reviewRoutes } from './review-routes.js';
@@ -14,7 +14,7 @@ async function main(): Promise<void> {
   const db = openDb(dbPath(config.dataDir));
   syncAppsToDb(db, loadAppsConfig('config/apps.json'));
   const app = buildApp(
-    { db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: loadWordLists('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
+    { db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: wordListsByLanguage('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
     [moversRoutes, reviewRoutes],
   );
   const close = async () => {

@@ -3,6 +3,7 @@ import { type Db, openDb } from '../src/db/schema.js';
 import { rebuildNgramWeekly, rebuildWeeklyTotals } from '../src/ingest/aggregate.js';
 import { syncAppsToDb } from '../src/ingest/apps.js';
 import { processConversation, upsertConversation } from '../src/ingest/pipeline.js';
+import { wordListsByLanguage } from '../src/ingest/ngrams.js';
 import { computeMovers, feedLanguages, loadLanguageContext, runMovers, trailingWeeks } from '../src/movers/run.js';
 import { DEFAULT_PARAMS, poissonLowerTail } from '../src/movers/score.js';
 import { buildApp } from '../src/server/app.js';
@@ -119,6 +120,16 @@ describe('language-aware scoring', () => {
     expect((await app.inject({ method: 'GET', url: '/api/movers?lang=xx1' })).statusCode).toBe(400);
     const thin = (await app.inject({ method: 'GET', url: '/api/movers?app=kiwi&lang=de' })).json();
     expect(thin.enoughHistory).toBe(false);
+  });
+
+  it('per-language stopword supplements apply only to that language', () => {
+    const by = wordListsByLanguage('config');
+    expect(by('de').stopwords.has('diese')).toBe(true);
+    expect(by('de').stopwords.has('fur')).toBe(true); // "für" with the accent stripped, like the index
+    expect(by('en').stopwords.has('diese')).toBe(false);
+    expect(by('en').stopwords.has('die')).toBe(true); // already in the shared list
+    expect(by('xx')).toBe(by('yy')); // unknown languages share the base lists
+    expect(by('nl').stopwords.has('graag')).toBe(true);
   });
 
   it('falling uses an exact lower tail, so a real drop is found', () => {

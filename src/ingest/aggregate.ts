@@ -4,7 +4,7 @@ import { boilerplateCandidates, normalizeLine, removeBoilerplate, textHash } fro
 export const BOILERPLATE_LONG_LEN = 40;
 export const BOILERPLATE_LONG_MIN_CONVS = 5;
 import { bodyFingerprint, decideKind, extractKindFeatures, type KindFeatures } from './kind.js';
-import { conversationGrams, type WordLists } from './ngrams.js';
+import { type AnyLists, conversationGrams, resolveLists } from './ngrams.js';
 import { redact } from './redact.js';
 
 /**
@@ -94,7 +94,7 @@ export const NGRAM_MIN_CONVS = 3;
  * A conversation's phrases are counted under its own language only, per app and for all apps,
  * so a phrase is always compared with conversations in the same language.
  */
-export function rebuildNgramWeekly(db: Db, lists: WordLists, weeks?: string[], minConvs = NGRAM_MIN_CONVS): { weeks: number; rows: number } {
+export function rebuildNgramWeekly(db: Db, lists: AnyLists, weeks?: string[], minConvs = NGRAM_MIN_CONVS): { weeks: number; rows: number } {
   const target =
     weeks ?? (db.prepare(`SELECT DISTINCT week FROM conversations WHERE ${CORPUS} ORDER BY week`).all() as Array<{ week: string }>).map((r) => r.week);
   const convStmt = db.prepare(`SELECT id, app_key, ${LANG_SQL} AS lang, shop_key, segment, rating FROM conversations WHERE ${CORPUS} AND week = ?`);
@@ -131,7 +131,7 @@ export function rebuildNgramWeekly(db: Db, lists: WordLists, weeks?: string[], m
       }
     };
     for (const c of convs) {
-      const grams = conversationGrams(texts.get(c.id) ?? [], lists);
+      const grams = conversationGrams(texts.get(c.id) ?? [], resolveLists(lists, c.lang));
       for (const [gram, n] of grams) {
         bump(c.app_key, gram, n, c);
         bump(ALL, gram, n, c);

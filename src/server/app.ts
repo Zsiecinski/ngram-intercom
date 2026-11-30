@@ -4,7 +4,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Db } from '../db/schema.js';
 import { CORPUS } from '../ingest/aggregate.js';
-import type { WordLists } from '../ingest/ngrams.js';
+import type { AnyLists } from '../ingest/ngrams.js';
 import {
   type Bucket, type CountBy, type Filters, lastCompleteWeek, listMatches, type Metric, runSeries, type SeriesOptions, toCsv, today,
 } from '../query/engine.js';
@@ -14,7 +14,7 @@ export interface AppDeps {
   db: Db;
   intercomAppId: string;
   minDenominator: number;
-  lists: WordLists;
+  lists: AnyLists;
   backgroundMaxShare?: number;
   /** Directory with the built single page app. Skipped when it does not exist. */
   webDir?: string;

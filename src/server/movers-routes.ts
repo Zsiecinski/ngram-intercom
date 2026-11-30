@@ -1,5 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { ALL } from '../ingest/aggregate.js';
+import { resolveLists } from '../ingest/ngrams.js';
 import { activeApps } from '../movers/job.js';
 import { computeMovers, displayData, feedLanguages, type ListName, phraseStates, type RowData, stateFor, storeMovers } from '../movers/run.js';
 import { loadParams } from '../movers/score.js';
@@ -49,7 +50,7 @@ export const moversRoutes: RouteModule = (app, ctx) => {
     const key = `movers:${week}:${appKey}:${lang}`;
     if (db.prepare('SELECT 1 FROM movers WHERE week = ? AND app_key = ? AND lang = ? LIMIT 1').get(week, appKey, lang)) return;
     if (db.prepare('SELECT 1 FROM sync_state WHERE key = ?').get(key)) return;
-    storeMovers(db, computeMovers(db, week, appKey, lang, ctx.deps.lists, params()), params(), ctx.now());
+    storeMovers(db, computeMovers(db, week, appKey, lang, resolveLists(ctx.deps.lists, lang), params()), params(), ctx.now());
     db.prepare('INSERT INTO sync_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET updated_at = excluded.updated_at').run(key, 'true', ctx.now());
   }
 

@@ -2,7 +2,7 @@ import type { Config } from '../config.js';
 import { type Db } from '../db/schema.js';
 import { loadBoilerplate, rebuildBoilerplate, rebuildNgramWeekly, rebuildWeeklyTotals } from '../ingest/aggregate.js';
 import { AppMatcher, type AppsConfig, syncAppsToDb } from '../ingest/apps.js';
-import type { WordLists } from '../ingest/ngrams.js';
+import type { AnyLists } from '../ingest/ngrams.js';
 import { type IngestContext, processConversation, purgeConversation, upsertConversation } from '../ingest/pipeline.js';
 import { IntercomClient, IntercomError } from '../intercom/client.js';
 import type { SearchFilter } from '../intercom/types.js';
@@ -14,7 +14,7 @@ export interface SyncDeps {
   client: IntercomClient;
   config: Config;
   apps: AppsConfig;
-  lists: WordLists;
+  lists: AnyLists;
   logger: Logger;
   now?: () => number;
 }

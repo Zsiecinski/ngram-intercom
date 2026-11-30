@@ -1,6 +1,6 @@
 import type { Db } from '../db/schema.js';
 import { CORPUS } from '../ingest/aggregate.js';
-import type { WordLists } from '../ingest/ngrams.js';
+import type { AnyLists } from '../ingest/ngrams.js';
 import type { Logger } from '../logger.js';
 import { lastCompleteWeek } from '../query/engine.js';
 import { type ClassifierConfig, type ClassifyFn, type ClassifyResult, classifyGrams } from './classify.js';
@@ -11,7 +11,7 @@ export const CLASSIFIER_CONSENT_KEY = 'classifier_confirmed';
 
 export interface MoversJobDeps {
   db: Db;
-  lists: WordLists;
+  lists: AnyLists;
   params: MoversParams;
   logger: Logger;
   now: () => number;

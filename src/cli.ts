@@ -2,7 +2,7 @@
 import { type Config, loadConfig } from './config.js';
 import { dbPath, openDb } from './db/schema.js';
 import { loadAppsConfig } from './ingest/apps.js';
-import { loadWordLists } from './ingest/ngrams.js';
+import { wordListsByLanguage } from './ingest/ngrams.js';
 import { IntercomClient } from './intercom/client.js';
 import { createLogger } from './logger.js';
 import type { SyncDeps } from './sync/runner.js';
@@ -25,7 +25,7 @@ function syncDeps(config: Config): SyncDeps {
     client: makeClient(config),
     config,
     apps: loadAppsConfig('config/apps.json'),
-    lists: loadWordLists('config'),
+    lists: wordListsByLanguage('config'),
     logger: createLogger(config.logLevel),
   };
 }
@@ -92,7 +92,7 @@ async function moversCommand(opts: Record<string, string>): Promise<Record<strin
   const { syncAppsToDb } = await import('./ingest/apps.js');
   const db = openDb(dbPath(config.dataDir));
   try {
-    const lists = loadWordLists('config');
+    const lists = wordListsByLanguage('config');
     const now = () => Math.floor(Date.now() / 1000);
     syncAppsToDb(db, loadAppsConfig('config/apps.json'));
     if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
