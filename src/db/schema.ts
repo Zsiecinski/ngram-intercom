@@ -430,6 +430,31 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   `,
+  // 10: what Fin and agents replied (redacted like merchant text), reply times, CSAT comments, spike alerts sent
+  `
+  CREATE TABLE replies (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL
+  ) WITHOUT ROWID;
+  CREATE INDEX replies_conversation ON replies (conversation_id, seq);
+  CREATE TABLE conv_extra (
+    conversation_id TEXT PRIMARY KEY,
+    first_reply_secs INTEGER,
+    human_reply_secs INTEGER,
+    close_secs INTEGER,
+    rating_remark TEXT
+  ) WITHOUT ROWID;
+  CREATE TABLE alerts_sent (
+    key TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    detail TEXT,
+    PRIMARY KEY (key, sent_at)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate(db: Db): void {

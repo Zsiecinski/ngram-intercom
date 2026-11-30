@@ -4,7 +4,7 @@ import type { ConversationDetail } from '../intercom/types.js';
 import type { AppMatcher, AppRuleInput } from './apps.js';
 import { bodyToText, isAutoReply, removeBoilerplate, stripFormMetadata, stripQuotedReplies, stripSignature, textHash } from './clean.js';
 import { bodyFingerprint, decideKind, extractKindFeatures, HEAVY_CONTACT_MIN, type Kind } from './kind.js';
-import { deriveSegment, extractMerchantMessages, finParticipatedLive, type Segment } from './merchant.js';
+import { deriveSegment, extractMerchantMessages, finParticipatedLive, isFinAuthor, isHumanAdmin, type Segment } from './merchant.js';
 import { buildNamePatterns, hashContactId, redact } from './redact.js';
 
 /** What we keep from a contact fetch. The name is used for redaction only and is never stored. */
@@ -89,7 +89,22 @@ export interface Processed {
   messages: MessageRow[];
   unknownPartTypes: string[];
   dropped: { autoReplies: number; empty: number; redactedParts: number };
+  /** What Fin and agents wrote back, redacted like merchant text. */
+  replies: ReplyRow[];
+  extra: { first_reply_secs: number | null; human_reply_secs: number | null; close_secs: number | null; rating_remark: string | null };
 }
+
+export interface ReplyRow {
+  id: string;
+  conversation_id: string;
+  created_at: number;
+  seq: number;
+  author: 'fin' | 'admin';
+  text: string;
+}
+
+export const MAX_REPLIES = 12;
+export const MAX_REPLY_CHARS = 1500;
 
 const SHOP_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i;
 
@@ -292,7 +307,35 @@ export function processConversation(
     body_fp: bodyFp,
     auto_dropped: dropped.autoReplies,
   };
-  return { row, messages, unknownPartTypes: extracted.unknownPartTypes, dropped };
+  // Replies from Fin and from agents: the answer Fin gave and the one that resolved it.
+  const replies: ReplyRow[] = [];
+  let firstReplyAt: number | null = null;
+  let humanReplyAt: number | null = null;
+  if (!excluded) {
+    for (const part of conv.conversation_parts?.conversation_parts ?? []) {
+      if (part.part_type !== 'comment' || part.redacted === true || typeof part.body !== 'string') continue;
+      const author = isFinAuthor(part.author) ? 'fin' : isHumanAdmin(part.author) ? 'admin' : null;
+      if (!author) continue;
+      const at = Number(part.created_at ?? conv.created_at);
+      if (firstMerchantAt !== null && at >= firstMerchantAt) {
+        firstReplyAt ??= at;
+        if (author === 'admin') humanReplyAt ??= at;
+      }
+      if (replies.length >= MAX_REPLIES) continue;
+      const text = redact(stripQuotedReplies(bodyToText(part.body)), names).slice(0, MAX_REPLY_CHARS).trim();
+      if (!/[\p{L}\p{N}]/u.test(text)) continue;
+      replies.push({ id: String(part.id), conversation_id: String(conv.id), created_at: at, seq: replies.length, author, text });
+    }
+  }
+  const closeRaw = (conv.statistics as Record<string, unknown> | null | undefined)?.time_to_first_close;
+  const remark = !ignoreCsat && typeof conv.conversation_rating?.remark === 'string' ? redact(conv.conversation_rating.remark, names).slice(0, 600).trim() : '';
+  const extra = {
+    first_reply_secs: firstReplyAt !== null && firstMerchantAt !== null ? firstReplyAt - firstMerchantAt : null,
+    human_reply_secs: humanReplyAt !== null && firstMerchantAt !== null ? humanReplyAt - firstMerchantAt : null,
+    close_secs: typeof closeRaw === 'number' && closeRaw >= 0 ? Math.round(closeRaw) : null,
+    rating_remark: remark || null,
+  };
+  return { row, messages, unknownPartTypes: extracted.unknownPartTypes, dropped, replies, extra };
 }
 
 const CONV_COLUMNS: Array<keyof ConversationRow> = [
@@ -341,6 +384,13 @@ export function upsertConversation(db: Db, processed: Processed): UpsertResult {
       );
       for (const m of messages) insert.run(m);
     }
+    // Replies and timings are replaced every time. They feed no weekly aggregate.
+    db.prepare('DELETE FROM replies WHERE conversation_id = ?').run(row.id);
+    const addReply = db.prepare('INSERT INTO replies (id, conversation_id, created_at, seq, author, text) VALUES (@id, @conversation_id, @created_at, @seq, @author, @text) ON CONFLICT (id) DO NOTHING');
+    for (const r of processed.replies ?? []) addReply.run(r);
+    if (processed.extra) {
+      db.prepare('INSERT INTO conv_extra (conversation_id, first_reply_secs, human_reply_secs, close_secs, rating_remark) VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversation_id) DO UPDATE SET first_reply_secs = excluded.first_reply_secs, human_reply_secs = excluded.human_reply_secs, close_secs = excluded.close_secs, rating_remark = excluded.rating_remark').run(row.id, processed.extra.first_reply_secs, processed.extra.human_reply_secs, processed.extra.close_secs, processed.extra.rating_remark);
+    }
     const weeks = [...new Set([old?.week, row.week].filter((w): w is string => typeof w === 'string'))];
     return { weeks: sameRow && sameMessages ? [] : weeks, changed: !(sameRow && sameMessages) };
   })();
@@ -352,6 +402,8 @@ export function purgeConversation(db: Db, id: string, now: number): string | nul
     const old = db.prepare('SELECT week, deleted FROM conversations WHERE id = ?').get(id) as { week: string | null; deleted: number } | undefined;
     if (!old) return null;
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
+    db.prepare('DELETE FROM replies WHERE conversation_id = ?').run(id);
+    db.prepare('DELETE FROM conv_extra WHERE conversation_id = ?').run(id);
     db.prepare('UPDATE conversations SET deleted = 1, merchant_msg_count = 0, synced_at = ? WHERE id = ?').run(now, id);
     return old.deleted ? null : old.week;
   })();

@@ -404,7 +404,9 @@ async function main(argv: string[]): Promise<number> {
     const { processQueue, rebuildDerived, serializableStats, startRun, finishRun } = await import('./sync/runner.js');
     const { reclassifyKinds } = await import('./ingest/aggregate.js');
     const deps = syncDeps(loadConfig());
-    const where = opts.all === 'true' ? '1 = 1' : "(source_type = 'email' OR channel = 'email')";
+    // --since=YYYY-MM-DD refetches everything from that day on (used to backfill replies and timings).
+    if (opts.since !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(opts.since)) throw new Error('--since must be a date like 2026-09-01');
+    const where = opts.since ? `day >= '${opts.since}'` : opts.all === 'true' ? '1 = 1' : "(source_type = 'email' OR channel = 'email')";
     if (opts.resume !== 'true') {
       const info = deps.db.prepare(`UPDATE fetch_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE deleted = 0 AND ${where})`).run();
       console.error(JSON.stringify({ requeued: info.changes }));
