@@ -163,6 +163,15 @@ describe('redaction', () => {
     expect(redact('charged 29.99 on 2026-11-02 for order 10423, 3 times')).toBe('charged 29.99 on 2026-11-02 for order 10423, 3 times');
     expect(redact('ticket from 02/11/2026 10:30 still open')).toBe('ticket from 02/11/2026 10:30 still open');
   });
+  it('a URL marker only ever holds a real hostname', () => {
+    // Auto-linked phone numbers arrive as URLs whose "host" is the number.
+    expect(redact('call me (http://555-123-4567) today')).toBe('call me ([PHONE]) today');
+    expect(redact('old marker [URL:555-123-4567] here')).toBe('old marker [PHONE] here');
+    expect(redact('server http://192.168.10.20:8080/admin up')).toBe('server [URL:ip-address] up');
+    expect(redact('see https://localhost/x')).toBe('see [URL:unknown]');
+    expect(redact('[URL:demo-store.myshopify.com] stays')).toBe('[URL:demo-store.myshopify.com] stays');
+    expect(hasUnredactedPii(redact('tel http://555-123-4567 or [URL:555-123-4567]'))).toBeNull();
+  });
   it('phone matching stays on one line and never leaves a long digit run behind', () => {
     // The next line starts with digits: the phone must still be caught on its own line.
     expect(redact('Ph:555-123-4567\n90210 Main Street')).toBe('Ph:[PHONE]\n90210 Main Street');

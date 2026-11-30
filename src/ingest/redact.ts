@@ -25,6 +25,21 @@ function cleanHost(host: string): string {
   return host.toLowerCase().replace(/^www\./, '').replace(/[.,;:!?)]+$/, '').replace(/:\d+$/, '');
 }
 
+const HOSTNAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/**
+ * The marker for a URL. Only a real hostname is kept. An auto-linked phone number or any other
+ * "host" made of digits must not survive inside the marker.
+ */
+function urlMarker(rawHost: string): string {
+  const host = cleanHost(rawHost);
+  if (HOSTNAME_RE.test(host) && host.length <= 100) return `[URL:${host}]`;
+  if (IPV4_RE.test(host)) return '[URL:ip-address]';
+  if (host.replace(/\D/g, '').length >= 7) return '[PHONE]';
+  return '[URL:unknown]';
+}
+
 export function hashContactId(secret: string, id: string): string {
   return createHmac('sha256', secret).update(id).digest('hex');
 }
@@ -74,14 +89,15 @@ export function buildNamePatterns(names: Array<string | null | undefined>): Name
  * then phone numbers.
  */
 export function redact(text: string, names?: NamePatterns): string {
-  let out = text;
+  // Re-check markers written by an earlier version, so a reclean can tighten them.
+  let out = text.replace(/\[URL:([^\]\s]*)\]/g, (_m, host: string) => (host === 'ip-address' || host === 'unknown' ? `[URL:${host}]` : urlMarker(host)));
   // URLs first, so an address inside a URL (userinfo, query string) goes away with the URL.
   out = out.replace(URL_RE, (m: string, host: string) => {
     const trailing = /[.,;:!?)]+$/.exec(m)?.[0] ?? '';
-    return `[URL:${cleanHost(host)}]${trailing}`;
+    return `${urlMarker(host)}${trailing}`;
   });
   out = out.replace(EMAIL_RE, '[EMAIL]');
-  out = out.replace(BARE_DOMAIN_RE, (_m, host: string) => `[URL:${cleanHost(host)}]`);
+  out = out.replace(BARE_DOMAIN_RE, (_m, host: string) => urlMarker(host));
   out = protect(out, (chunk) => {
     let t = chunk;
     t = t.replace(HEX_RE, '[TOKEN]');
