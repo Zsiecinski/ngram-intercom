@@ -22,3 +22,23 @@ Nothing recorded yet. First entries arrive in Phase 1 (live call) and Phase 2 (d
   `essentials_plan_setup`, `profile`, `workflow`.
 - `author.from_ai_agent` and `is_ai_answer` are not described on the conversation reference pages.
   Phase 2 discovery must confirm how Fin parts look in real responses before the filter relies on them.
+
+## Seen in real responses (Phase 1 live call and Phase 2 discovery, 2026-11-30)
+
+- `GET /me` returns `app.id_code` and `app.region` ("US"). Search results do not include
+  `conversation_parts` (confirmed on a real item). Search items do include
+  `contacts.contacts[].external_id`.
+- **Merchant replies that reopen a closed conversation arrive as `part_type = "open"`** authored by
+  `user`, with the message in `body`. The brief's allowlist named `comment` only. The allowlist is
+  `comment` and `open` for user, lead and contact authors.
+- Fin parts in this workspace are always `author.type = "bot"` with `from_ai_agent = true`.
+  `is_ai_answer` is true on only some Fin comments. Fin also authors `close`, `note` and `quick_reply`.
+- `ai_agent` is `null` (not an object with null fields) when Fin did not participate.
+- `channel` is an object `{initial, current}`, not a string.
+- There is no brand object on conversations. The brand is `custom_attributes.Brand`, which is not a
+  searchable field (`invalid_field` on search).
+- `tag_ids` with `NIN` or `!=` works in search and is used to exclude the GDPR webhook emails.
+- `display_as=plaintext` returns bodies with no HTML tags.
+- `conversation_rating.rating` can be `null` inside a non-null rating object (requested, not given).
+- Tickets are returned by `GET /conversations/{id}` with this token (no 401).
+- No part came back with `part_type = "unknown"` in 7,122 parts.
