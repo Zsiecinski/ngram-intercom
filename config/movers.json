@@ -1,0 +1,8 @@
+{
+  "_comment": "Feed thresholds. Any key from DEFAULT_PARAMS in src/movers/score.ts can be set here. See docs/DECISIONS.md for the formula.",
+  "zMin": 3,
+  "liftMin": 1.5,
+  "minConvs": 5,
+  "minShops": 3,
+  "minShopRatio": 0.4
+}

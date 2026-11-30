@@ -1,0 +1,5 @@
+{
+  "model": "claude-opus-5-5",
+  "batchSize": 100,
+  "context": "Shopify apps: a size chart and size recommender, an events and tickets app, a preorder app, automatic discounts, bundles, bulk discounts, and wholesale pricing."
+}

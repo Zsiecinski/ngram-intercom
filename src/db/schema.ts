@@ -224,6 +224,28 @@ const MIGRATIONS: string[] = [
     error TEXT
   );
   `,
+  // 2: stored feed results, and an override that lets a restored phrase bypass the noise filters
+  `
+  CREATE TABLE movers (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    list TEXT NOT NULL CHECK (list IN ('rising', 'new', 'falling', 'hidden')),
+    rank INTEGER NOT NULL,
+    gram TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    score REAL NOT NULL,
+    z REAL NOT NULL,
+    lift REAL NOT NULL,
+    cur_count INTEGER NOT NULL,
+    cur_shops INTEGER NOT NULL,
+    reason TEXT,
+    target TEXT,
+    data_json TEXT,
+    PRIMARY KEY (week, app_key, gram)
+  ) WITHOUT ROWID;
+  CREATE INDEX movers_list ON movers (week, app_key, list, rank);
+  ALTER TABLE phrase_state ADD COLUMN allow INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function migrate(db: Db): void {

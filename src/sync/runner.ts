@@ -40,6 +40,8 @@ export function clearState(db: Db, key: string): void {
 }
 
 export function startRun(db: Db, kind: string, now = nowSeconds()): number {
+  // A run still marked as running was killed: only one job of a kind runs at a time.
+  db.prepare("UPDATE sync_runs SET status = 'failed', error = 'interrupted', finished_at = ? WHERE kind = ? AND status = 'running'").run(now, kind);
   return Number(db.prepare("INSERT INTO sync_runs (kind, started_at, status) VALUES (?, ?, 'running')").run(kind, now).lastInsertRowid);
 }
 

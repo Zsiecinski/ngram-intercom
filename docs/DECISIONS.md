@@ -89,3 +89,87 @@ Choices made without asking, newest last. Each entry: what, why.
 - **Extra columns** beyond the brief: `day`, `shop_key`, `app_plan`, `excluded`, and three inputs
   kept for `npm run remap` (`source_url_host`, `fin_source_title`, `contact_app`).
 - **Rating honors the `ignore_csat` tag** and is null when a rating was requested but not given.
+
+## Phase 4 and 5
+
+- **Enumeration filters GDPR mail in the search itself** (`tag_ids NIN`), resolved from the
+  `exclude` rules by tag name. 30 day windows overlap by one second; the queue is keyed by
+  conversation id, so overlap can never create duplicates.
+- **Each conversation is one transaction** (fetch, process, upsert, mark done). A hard kill loses at
+  most the conversations in flight, and they are still `pending` on the next run.
+- **Parts are paged only at the 500 part cap**, because Intercom's part statistic is off by one.
+- **A killed run is marked `failed: interrupted`** when the next run of the same kind starts.
+- **Incremental sync skips a conversation whose stored `updated_at` is not older** than the search
+  result, so the two hour overlap costs no refetches and a second run is a no-op.
+- **The checkpoint advances only when a run completes.** An interrupted run redoes its window.
+- **Retention is measured from the first merchant message** (creation time when there is none).
+- **Exit codes**: 0 ok, 1 when any conversation failed, 3 when stopped by a signal.
+
+## Phase 6
+
+- **Denominators come straight from `conversations`**, not from `weekly_totals`, so any filter
+  (language, several apps, date range) gives an exact denominator. `weekly_totals` feeds the movers
+  engine and the status page.
+- **Smoothing pools the window for shares and ratios** (sum of numerators over sum of
+  denominators, k buckets each side) and is a plain mean for counts. A thin week cannot swing the
+  line. The unsmoothed value is returned next to it.
+- **A ratio series `a / b`** is matches of a over matches of b in the same bucket, null when b is 0.
+- **The app suffix needs no space** (`size chart:kiwi`). A colon inside quotes is plain text.
+- **Only letters and digits from user input reach FTS5**, always inside a quoted phrase, so query
+  operators cannot be injected. `NEAR(...)` is rebuilt from its sanitised parts.
+- **Fin escalation rate** = conversations in segment `fin_escalated` over conversations where Fin
+  took part live. **Average CSAT** = mean rating over rated conversations. Baseline = the same
+  figures for every conversation under the same filters and period.
+- **Writes need JSON and a same-origin `Origin`**, because browsers send basic auth on cross-site
+  requests automatically.
+- **Cache key** = normalised query plus options. It is emptied when any sync or movers run finishes,
+  and when a term group changes.
+
+## Phase 7: the feed
+
+Scored per app tab and for the whole portfolio (`*`), for one target week W against the 12 weeks
+before it. All thresholds live in `config/movers.json` (defaults in `src/movers/score.ts`).
+
+For a gram with `c` conversations this week out of `N`, and weekly history `c_w` out of `N_w`:
+
+    baseShare = (sum(c_w) + 0.5) / (sum(N_w) + 250)
+    expected  = baseShare * N
+    lift      = (c + 2) / (expected + 2)
+    spread    = max( 1.4826 * MAD(share_w),
+                     (P90(share_w) - median(share_w)) / 1.2816,
+                     sqrt(baseShare * (1 - baseShare) / N),
+                     0.002 )
+    z         = (c / N - median(share_w)) / spread
+    score     = min(z, 12) * log2(lift) * ln(1 + (c - expected))
+
+- **Why three spreads.** MAD alone is zero for a phrase that appears every other week. The gap to
+  the 90th percentile catches that bursty pattern, so a routinely volatile phrase gets a wide spread
+  and a low z. The binomial term stops a tiny week from looking significant.
+- **Why the pseudo counts.** `+2` in the lift and `+0.5 / +250` in the baseline mean 3 conversations
+  after none is a lift of about 2, not infinity.
+- **Rising** needs `c >= 5`, `shops >= 3`, `shops >= 0.4 * c`, `lift >= 1.5`, `z >= 3`.
+- **New** = at most 1 conversation in the prior 12 weeks, checked against the full text index
+  (the stored table only keeps grams with 3 or more per week), with the same eligibility. Ranked by
+  shops times ln(1 + c).
+- **Falling** needs at least 20 conversations over the history in at least 6 weeks, `lift <= 0.5`
+  and `z <= -3`, with the spread measured on the down side (median minus the 10th percentile).
+- **Filters, in order**, each recorded as the hidden reason: muted, content rule (no token outside
+  stopwords, politeness and filler), background (more than 5% of conversations over the history, or
+  at least 1% and nearly the same share across three or more large apps, coefficient of variation
+  under 0.25), single shop (the shop rules above), volatility (lift passes, z does not), filler
+  label. A restored or pinned phrase skips all of them from then on (`phrase_state.allow`).
+- **Extra hidden reason `single shop`** beyond the brief's list, so a loud merchant is visible in
+  the hidden list instead of silently missing.
+- **Overlap collapse**: a longer gram that only adds stopwords is dropped in favour of the shorter;
+  otherwise when the longer keeps 80% of the shorter's conversations the shorter is dropped.
+- **Row numbers come from the chart engine**, not from the n-gram table: each stored row runs the
+  same exact-phrase query the chart would. Feed and chart therefore agree by construction. The
+  n-gram table is only used to find and rank candidates.
+- **Classifier**: `claude-opus-5-5` by default (`config/classifier.json`), structured output, batches
+  of 100 phrases, one label per phrase cached forever in `phrase_state` on the all-apps row. Only
+  phrases of up to 3 plain words are sent. It runs only when `ANTHROPIC_API_KEY` is set and Zach has
+  confirmed (`npm run movers -- --confirm-classifier`). A refused or failed batch leaves its
+  phrases unlabelled and the feed still works. No server-side refusal fallback is configured,
+  because a short phrase list is not a plausible refusal case.
+- **Older weeks are computed on first view** and stored; the nightly job covers the last complete
+  week.

@@ -8,7 +8,6 @@ import { createLogger } from './logger.js';
 import type { SyncDeps } from './sync/runner.js';
 
 const planned: Record<string, { phase: number; summary: string }> = {
-  movers: { phase: 7, summary: 'score rising, new and falling phrases' },
   backup: { phase: 10, summary: 'VACUUM INTO a dated backup file' },
 };
 
@@ -122,12 +121,42 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'movers') {
+    const config = loadConfig(process.env, { requireSecrets: false });
+    const { classifierConfirmed, runMoversJob, setClassifierConfirmed } = await import('./movers/job.js');
+    const { claudeClassify, loadClassifierConfig } = await import('./movers/classify.js');
+    const { loadParams } = await import('./movers/score.js');
+    const { rebuildNgramWeekly, rebuildWeeklyTotals } = await import('./ingest/aggregate.js');
+    const { syncAppsToDb } = await import('./ingest/apps.js');
+    const db = openDb(dbPath(config.dataDir));
+    const lists = loadWordLists('config');
+    const now = () => Math.floor(Date.now() / 1000);
+    syncAppsToDb(db, loadAppsConfig('config/apps.json'));
+    if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
+    if (opts['rebuild-ngrams'] === 'true') {
+      rebuildWeeklyTotals(db);
+      console.error(JSON.stringify(rebuildNgramWeekly(db, lists)));
+    }
+    const report = await runMoversJob(
+      {
+        db, lists, now, logger: createLogger(config.logLevel),
+        params: loadParams('config/movers.json', { backgroundMaxShare: config.backgroundMaxShare }),
+        classifier: config.anthropicApiKey ? { config: loadClassifierConfig(), classify: claudeClassify } : undefined,
+      },
+      { week: opts.week, classify: opts['no-classify'] === 'true' ? false : undefined },
+    );
+    console.log(JSON.stringify({ ...report, classifierConfirmed: classifierConfirmed(db) }, null, 2));
+    db.close();
+    return 0;
+  }
+
   if (!name || !(name in planned)) {
     console.error('Usage: tsx src/cli.ts <command> [--flags]\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
     console.error(`  ${'sync:backfill'.padEnd(18)} backfill with checkpoints (--since=YYYY-MM-DD --until=YYYY-MM-DD --restart)`);
     console.error(`  ${'sync:incremental'.padEnd(18)} nightly incremental sync`);
     console.error(`  ${'remap'.padEnd(18)} reapply config/apps.json to stored conversations`);
+    console.error(`  ${'movers'.padEnd(18)} score the feed (--week=YYYY-MM-DD --no-classify --confirm-classifier --rebuild-ngrams)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }
