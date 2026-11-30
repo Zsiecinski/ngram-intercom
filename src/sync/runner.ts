@@ -105,6 +105,8 @@ export async function processQueue(deps: SyncDeps, opts: { shouldStop?: () => bo
   };
   const sameBody = db.prepare('SELECT COUNT(DISTINCT contact_hash) AS n FROM conversations WHERE body_fp = ? AND contact_hash IS NOT ?');
   const sameBodyContacts = (fp: string, contactHash: string | null) => (sameBody.get(fp, contactHash) as { n: number }).n;
+  const contactCount = db.prepare('SELECT COUNT(*) AS n FROM conversations WHERE contact_hash = ?');
+  const contactConversations = (contactHash: string) => (contactCount.get(contactHash) as { n: number }).n;
   const pending = (db.prepare("SELECT conversation_id AS id FROM fetch_queue WHERE status = 'pending' ORDER BY enqueued_at, conversation_id").all() as Array<{ id: string }>).map((r) => r.id);
   const done = db.prepare("UPDATE fetch_queue SET status = 'done', finished_at = ?, last_error = NULL WHERE conversation_id = ?");
   const fail = db.prepare("UPDATE fetch_queue SET status = 'failed', attempts = attempts + 1, last_error = ?, finished_at = ? WHERE conversation_id = ?");
@@ -118,7 +120,7 @@ export async function processQueue(deps: SyncDeps, opts: { shouldStop?: () => bo
       const fetched = await fetchFullConversation(client, id);
       const contactId = fetched.conv.contacts?.contacts?.[0]?.id;
       const contact = await contacts.get(contactId ? String(contactId) : null);
-      const ctx: IngestContext = { matcher, boilerplate, hashSecret: config.hashSecret, now: now(), sameBodyContacts };
+      const ctx: IngestContext = { matcher, boilerplate, hashSecret: config.hashSecret, now: now(), sameBodyContacts, contactConversations };
       const processed = processConversation(fetched.conv, contact, ctx, { partsTruncated: fetched.partsTruncated });
       const result = upsertConversation(db, processed);
       done.run(now(), id);

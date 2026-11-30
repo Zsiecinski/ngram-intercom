@@ -10,6 +10,9 @@
     { "key": "wholesale", "name": "Wholesale Pricing" },
     { "key": "flash", "name": "Flash apps (Announcement Bar, Countdown Timer, AI Chatbot)" },
     { "key": "free_gift", "name": "Free Gift With Order" },
+    { "key": "kiwi_variants", "name": "Kiwi Product Variants" },
+    { "key": "kiwi_returns", "name": "Kiwi Return Saver" },
+    { "key": "ultimate_upsell", "name": "Ultimate Upsell & Cross-Sell" },
     { "key": "unknown", "name": "Unknown" }
   ],
   "exclude": [
@@ -17,6 +20,11 @@
     { "field": "source.url", "match": "regex", "pattern": "^https?://(app.intercom.com|widget.intercom.io)/", "reason": "started from an Intercom preview or test surface" }
   ],
   "rules": [
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "kiwi product variants", "app": "kiwi_variants" },
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "kiwi return", "app": "kiwi_returns" },
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "free gift", "app": "free_gift" },
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "flash", "app": "flash" },
+    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "ultimate upsell", "app": "ultimate_upsell" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "kiwi", "app": "kiwi" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "evey", "app": "evey" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "pre-?order", "app": "preorder" },
@@ -24,8 +32,6 @@
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "wholesale", "app": "wholesale" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "bundle", "app": "bundle_builder" },
     { "field": "custom_attributes.Brand", "match": "regex", "pattern": "bulk discount", "app": "bulk_discounts" },
-    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "flash", "app": "flash" },
-    { "field": "custom_attributes.Brand", "match": "regex", "pattern": "free gift", "app": "free_gift" },
     { "field": "source.url", "match": "regex", "pattern": "kiwisizing\\.com", "app": "kiwi" },
     { "field": "source.url", "match": "regex", "pattern": "eveyevents\\.com", "app": "evey" },
     { "field": "source.url", "match": "regex", "pattern": "preordernowapp\\.com", "app": "preorder" },

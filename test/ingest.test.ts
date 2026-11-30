@@ -236,6 +236,10 @@ describe('app rules', () => {
     expect(matcher.match(input({ brand: 'ADU: Automatic Discounts' }))).toBe('adu');
     expect(matcher.match(input({ brand: 'Wholesale Pricing Now' }))).toBe('wholesale');
     expect(matcher.match(input({ brand: 'Flash Announcement Bar' }))).toBe('flash');
+    expect(matcher.match(input({ brand: 'Kiwi Product Variants' }))).toBe('kiwi_variants');
+    expect(matcher.match(input({ brand: 'Kiwi Return Saver' }))).toBe('kiwi_returns');
+    expect(matcher.match(input({ brand: 'Flash Free Gift Upsell' }))).toBe('free_gift');
+    expect(matcher.match(input({ brand: 'Ultimate Upsell & Cross-Sell' }))).toBe('ultimate_upsell');
   });
   it('falls back through url, tags, Fin workflow, contact application and team when Brand is generic', () => {
     expect(matcher.match(input({ brand: 'Staytuned', sourceUrl: 'https://app.preordernowapp.com/settings' }))).toBe('preorder');

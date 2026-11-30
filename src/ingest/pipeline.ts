@@ -3,7 +3,7 @@ import type { Db } from '../db/schema.js';
 import type { ConversationDetail } from '../intercom/types.js';
 import type { AppMatcher, AppRuleInput } from './apps.js';
 import { bodyToText, isAutoReply, removeBoilerplate, stripQuotedReplies, stripSignature, textHash } from './clean.js';
-import { bodyFingerprint, decideKind, extractKindFeatures, type Kind } from './kind.js';
+import { bodyFingerprint, decideKind, extractKindFeatures, HEAVY_CONTACT_MIN, type Kind } from './kind.js';
 import { deriveSegment, extractMerchantMessages, finParticipatedLive, type Segment } from './merchant.js';
 import { buildNamePatterns, hashContactId, redact } from './redact.js';
 
@@ -24,6 +24,8 @@ export interface IngestContext {
   now: number;
   /** Distinct other contacts whose opening message has this fingerprint. Used to spot bulk mail. */
   sameBodyContacts?: (fingerprint: string, contactHash: string | null) => number;
+  /** Stored conversations from this contact. Used to spot internal testing. */
+  contactConversations?: (contactHash: string) => number;
 }
 
 export interface ConversationRow {
@@ -236,11 +238,15 @@ export function processConversation(
   const ignoreCsat = tags.includes('ignore_csat');
   const rating = !ignoreCsat && typeof ratingRaw === 'number' && ratingRaw >= 1 && ratingRaw <= 5 ? Math.round(ratingRaw) : null;
   const finLive = finParticipatedLive(conv);
+  const appKey = ctx.matcher.match(input);
   const segment = deriveSegment(conv);
   const bodyFp = kindTexts[0] ? bodyFingerprint(kindTexts[0]) : null;
   const features = excluded ? null : extractKindFeatures({ isEmail, messages: kindTexts, subject: conv.source?.subject ?? null, autoRepliesDropped: dropped.autoReplies });
   const kind = features
-    ? decideKind(features, segment, bodyFp && ctx.sameBodyContacts ? ctx.sameBodyContacts(bodyFp, contactHash) : 0)
+    ? decideKind(features, segment, bodyFp && ctx.sameBodyContacts ? ctx.sameBodyContacts(bodyFp, contactHash) : 0, {
+        unattributed: appKey === 'unknown' && !shopId,
+        heavyContact: !shopId && contactHash && ctx.contactConversations && ctx.contactConversations(contactHash) > HEAVY_CONTACT_MIN ? ctx.contactConversations(contactHash) : 0,
+      })
     : { kind: 'other' as Kind, score: 0, notificationScore: 0, signals: ['excluded'] };
 
   const row: ConversationRow = {
@@ -250,7 +256,7 @@ export function processConversation(
     first_merchant_at: firstMerchantAt,
     week: firstMerchantAt === null ? null : weekOf(firstMerchantAt),
     day: firstMerchantAt === null ? null : dayOf(firstMerchantAt),
-    app_key: ctx.matcher.match(input),
+    app_key: appKey,
     shop_id: shopId,
     shop_key: shopId ?? (contactHash ? `c:${contactHash.slice(0, 24)}` : `v:${conv.id}`),
     brand_id: input.brand,

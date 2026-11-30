@@ -3,7 +3,7 @@ import { boilerplateCandidates, normalizeLine, removeBoilerplate, textHash } fro
 
 export const BOILERPLATE_LONG_LEN = 40;
 export const BOILERPLATE_LONG_MIN_CONVS = 5;
-import { bodyFingerprint, decideKind, extractKindFeatures, type KindFeatures } from './kind.js';
+import { bodyFingerprint, decideKind, extractKindFeatures, HEAVY_CONTACT_MIN, type KindContext, type KindFeatures, refreshRequestSignals } from './kind.js';
 import { type AnyLists, conversationGrams, resolveLists } from './ngrams.js';
 import { redact } from './redact.js';
 
@@ -240,7 +240,7 @@ export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMi
  * are read from stored text. Either way the count of other senders with the same body is fresh.
  */
 export function reclassifyKinds(db: Db): Record<string, number> {
-  const convs = db.prepare('SELECT id, source_type, channel, segment, contact_hash, excluded, auto_dropped, kind_features, body_fp FROM conversations WHERE deleted = 0').all() as Array<{ id: string; source_type: string | null; channel: string | null; segment: string; contact_hash: string | null; excluded: string | null; auto_dropped: number; kind_features: string | null; body_fp: string | null }>;
+  const convs = db.prepare('SELECT id, source_type, channel, segment, contact_hash, excluded, auto_dropped, kind_features, body_fp, app_key, shop_id FROM conversations WHERE deleted = 0').all() as Array<{ app_key: string; shop_id: string | null; id: string; source_type: string | null; channel: string | null; segment: string; contact_hash: string | null; excluded: string | null; auto_dropped: number; kind_features: string | null; body_fp: string | null }>;
   const texts = new Map<string, string[]>();
   for (const m of db.prepare('SELECT conversation_id AS cid, text FROM messages ORDER BY conversation_id, seq').iterate() as IterableIterator<{ cid: string; text: string }>) {
     const list = texts.get(m.cid);
@@ -258,6 +258,12 @@ export function reclassifyKinds(db: Db): Record<string, number> {
     if (!set) contactsByFp.set(fp, (set = new Set()));
     set.add(c.contact_hash ?? `v:${c.id}`);
   }
+  const perContact = new Map<string, number>();
+  for (const c of convs) if (c.contact_hash) perContact.set(c.contact_hash, (perContact.get(c.contact_hash) ?? 0) + 1);
+  const extraFor = (c: (typeof convs)[number]): KindContext => {
+    const n = c.contact_hash ? (perContact.get(c.contact_hash) ?? 0) : 0;
+    return { unattributed: c.app_key === 'unknown' && !c.shop_id, heavyContact: !c.shop_id && n > HEAVY_CONTACT_MIN ? n : 0 };
+  };
   const counts: Record<string, number> = {};
   const update = db.prepare('UPDATE conversations SET kind = ?, kind_score = ?, kind_signals = ?, body_fp = ? WHERE id = ?');
   db.transaction(() => {
@@ -266,12 +272,13 @@ export function reclassifyKinds(db: Db): Record<string, number> {
       const others = fp ? contactsByFp.get(fp)!.size - 1 : 0;
       let result: { kind: string; score: number; signals: string[] };
       if (c.excluded) result = { kind: 'other', score: 0, signals: ['excluded'] };
-      else if (c.kind_features) result = decideKind(JSON.parse(c.kind_features) as KindFeatures, c.segment, others);
+      else if (c.kind_features) result = decideKind(refreshRequestSignals(JSON.parse(c.kind_features) as KindFeatures, texts.get(c.id) ?? []), c.segment, others, extraFor(c));
       else {
         result = decideKind(
           extractKindFeatures({ isEmail: c.source_type === 'email' || c.channel === 'email', messages: texts.get(c.id) ?? [], autoRepliesDropped: c.auto_dropped }),
           c.segment,
           others,
+          extraFor(c),
         );
       }
       update.run(result.kind, result.score, JSON.stringify(result.signals), fp, c.id);

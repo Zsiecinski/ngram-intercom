@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/schema.js';
 import { reclassifyKinds } from '../src/ingest/aggregate.js';
-import { bodyFingerprint, classifyKind, type KindInput } from '../src/ingest/kind.js';
+import { bodyFingerprint, classifyKind, decideKind, extractKindFeatures, type KindInput } from '../src/ingest/kind.js';
 import { processConversation, upsertConversation } from '../src/ingest/pipeline.js';
 import { admin, conv, ctx, part, user } from './fixtures.js';
 
@@ -76,6 +76,24 @@ describe('conversation kind', () => {
     expect(classifyKind(base({ messages: [] })).kind).toBe('other');
   });
 
+  it('unattributed, unanswered email that asks nothing is other; one that asks stays a merchant request', () => {
+    const f = (text: string) => extractKindFeatures({ isEmail: true, messages: [text], autoRepliesDropped: 0 });
+    const pitch = 'Hello, we are a design agency with ten years of experience and would love to show you our portfolio of storefront themes and brand work for growing shops.';
+    expect(decideKind(f(pitch), 'no_reply', 0, { unattributed: true }).kind).toBe('other');
+    expect(decideKind(f(pitch), 'no_reply', 0, { unattributed: false }).kind).toBe('merchant_request');
+    expect(decideKind(f(pitch), 'human_only', 0, { unattributed: true }).kind).toBe('merchant_request');
+    const ask = 'Hello, I installed the size chart yesterday but it is not showing on my product pages. Can you help me fix it please? I tried reinstalling twice already and nothing changed.';
+    expect(decideKind(f(ask), 'no_reply', 0, { unattributed: true }).kind).toBe('merchant_request');
+  });
+
+  it('a contact with no shop and dozens of conversations is internal testing, chat included', () => {
+    const chat = extractKindFeatures({ isEmail: false, messages: ['testing the widget again'], autoRepliesDropped: 0 });
+    const r = decideKind(chat, 'no_reply', 0, { heavyContact: 301 });
+    expect(r.kind).toBe('other');
+    expect(r.signals[0]).toMatch(/internal testing.*301/);
+    expect(decideKind(chat, 'no_reply', 0, {}).kind).toBe('merchant_request');
+  });
+
   it('fingerprints ignore names, numbers and links, and need enough text', () => {
     const a = `Dear [NAME], order 1234 ${'is part of our seasonal catalogue which you can browse at any time online '.repeat(4)}[URL:a.example.com]`;
     const b = `Dear [NAME], order 9876 ${'is part of our seasonal catalogue which you can browse at any time online '.repeat(4)}[URL:b.example.org]`;
@@ -102,7 +120,7 @@ describe('conversation kind', () => {
     expect(kind('q2')).toBe('merchant_request');
     expect(kind('a1')).toBe('auto_reply');
     expect(kind('c1')).toBe('merchant_request');
-    expect(kind('p0')).toBe('merchant_request'); // at ingest nothing else looked like it yet
+    expect(kind('p0')).toBe('other'); // unattributed, unanswered, asks nothing; not yet known to be a template
 
     const counts = reclassifyKinds(db);
     expect(['p0', 'p1', 'p2', 'p3', 'p4'].map(kind)).toEqual(new Array(5).fill('bulk_email'));

@@ -60,7 +60,7 @@ const NOTIFICATION: Array<[string, RegExp]> = [
 ];
 
 /** Signs that a person is writing to us about their own store or problem. */
-const REQUEST_RE = /\b(?:how (?:do|can|to) (?:i|we)|can (?:you|i|we)|could you|would you|please (?:help|fix|check|advise|let me know)|i (?:need|want|have|am|can'?t|cannot|tried)|we (?:need|want|have|are|can'?t|cannot)|my (?:store|shop|app|account|theme|size chart|events?|tickets?|products?|customers?)|our (?:store|shop|app|account|theme)|help me|not working|doesn'?t work|is there a way)\b/i;
+const REQUEST_RE = /\b(?:how (?:do|can|to) (?:i|we)|can (?:you|i|we)|could you|would you|please (?:help|fix|check|advise|let me know)|i (?:need|can'?t|cannot|tried|installed|uninstalled)|we (?:need|can'?t|cannot|tried|installed)|my (?:store|shop|app|account|theme|size chart|events?|tickets?|products?|customers?)|our (?:store|shop|app|account|theme)|help me|not working|doesn'?t work|is there a way)\b/i;
 const FIRST_PERSON_RE = /(?<![\p{L}\p{N}'])(?:i|i'm|i've|my|me|we|our|us)(?![\p{L}\p{N}])/giu;
 const URL_MARKER_RE = /\[URL:[^\]\s]*\]/g;
 
@@ -115,11 +115,41 @@ export function extractKindFeatures(input: Pick<KindInput, 'isEmail' | 'messages
   };
 }
 
-export function decideKind(f: KindFeatures, segment: string, sameBodyContacts: number): KindResult {
+/**
+ * Recomputes the "is this a person asking us something" signals from stored text. Those sentences
+ * survive boilerplate removal, so they can follow a change to the request pattern without a refetch.
+ * Footer, promotional and link counts stay as measured at ingest.
+ */
+export function refreshRequestSignals(f: KindFeatures, messages: string[]): KindFeatures {
+  if (messages.length === 0) return f;
+  const first = messages[0] ?? '';
+  return {
+    ...f,
+    asksUs: REQUEST_RE.test(first.slice(0, 1200)),
+    laterAsks: messages.slice(1).some((m) => REQUEST_RE.test(m)),
+    firstPerson: (first.slice(0, 800).match(FIRST_PERSON_RE) ?? []).length,
+  };
+}
+
+/** Facts about the conversation that are not in the text. */
+export interface KindContext {
+  /** No shop and no app could be identified. */
+  unattributed?: boolean;
+  /** Conversations from this same contact when it has no shop and is over the limit, else 0. */
+  heavyContact?: number;
+}
+
+/** A contact with no shop and more conversations than this is internal testing, not a merchant. */
+export const HEAVY_CONTACT_MIN = 50;
+
+export function decideKind(f: KindFeatures, segment: string, sameBodyContacts: number, extra: KindContext = {}): KindResult {
   const signals: string[] = [];
   if (f.messages === 0) {
     const kind: Kind = f.autoDropped > 0 ? 'auto_reply' : 'other';
     return { kind, score: 0, notificationScore: 0, signals: [kind === 'auto_reply' ? 'every merchant message was an auto-reply' : 'no merchant text'] };
+  }
+  if (extra.heavyContact) {
+    return { kind: 'other', score: 0, notificationScore: 0, signals: [`internal testing: one contact with ${extra.heavyContact} conversations and no shop`] };
   }
   if (!f.email) return { kind: 'merchant_request', score: 0, notificationScore: 0, signals: ['chat'] };
 
@@ -185,6 +215,11 @@ export function decideKind(f: KindFeatures, segment: string, sameBodyContacts: n
   if (f.firstPerson >= 2) notificationScore -= 2;
   if (f.notice.length >= 1 && notificationScore >= NOTIFICATION_THRESHOLD && !humanHandled) {
     return { kind: 'notification', score, notificationScore, signals: [...signals, ...f.notice.map((n) => `notice: ${n}`)] };
+  }
+  // Mail to the general inbox from a sender with no install, that nobody answered and that asks
+  // nothing: not a merchant request. It stays searchable behind the chart toggle.
+  if (extra.unattributed && unanswered && !f.asksUs && !f.laterAsks) {
+    return { kind: 'other', score, notificationScore, signals: [...signals, 'unattributed inbound email: no shop, no app, no reply, asks nothing'] };
   }
   return { kind: 'merchant_request', score, notificationScore, signals };
 }
