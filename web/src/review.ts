@@ -61,6 +61,24 @@ export async function renderReview(shell: Shell): Promise<void> {
     h('div', { class: 'bar' }, again),
   );
 
+  // ---- topics: is the grouping coherent? ----
+  const topicsRes = (await (await fetch('/api/review/topics')).json()) as TopicReview;
+  if (topicsRes.topicCount > 0) {
+    const card = h('section', { class: 'section', 'data-review': 'topics' }, h('header', {}, h('h2', {}, 'Topics: do these groups mean one thing?'), h('span', { class: 'count' }, `${topicsRes.topics.length} of ${num(topicsRes.topicCount)}`), h('span', { class: 'muted small' }, `${num(topicsRes.coverage.withTopic)} of ${num(topicsRes.coverage.conversations)} merchant requests have a topic. The 5 largest, then 10 at random. Each shows the 2 requests closest to the centre and 3 random members.`)));
+    for (const t of topicsRes.topics) {
+      const box = h('div', { class: 'topic' },
+        h('div', { class: 'topic-title' }, t.title ?? '(no title)', t.label ? h('span', { class: `tag ${t.label}` }, t.label) : null),
+        h('div', { class: 'topic-facts' }, h('span', {}, appName(t.app)), h('span', {}, `${num(t.size)} requests`), h('span', {}, `${t.firstWeek ?? ''} to ${t.lastWeek ?? ''}`), h('span', {}, `tightness ${(t.cohesion ?? 0).toFixed(2)}`)),
+        h('div', { class: 'topic-phrases' }, ...t.phrases.map((p) => h('span', {}, `${p.phrase} ${Math.round(p.share * 100)}%`))),
+      );
+      for (const e of t.examples) {
+        box.append(h('div', { class: 'match' }, h('div', { class: 'snippet' }, e.snippet), h('div', { class: 'meta' }, h('span', {}, e.date), h('span', {}, LANGUAGE_NAMES[e.lang] ?? e.lang), h('span', {}, e.picked), h('a', { href: e.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom'))));
+      }
+      card.append(box);
+    }
+    body.append(card);
+  }
+
   const counts = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('h2', {}, 'All 12 months'));
   for (const c of data.counts) counts.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, KIND_NAMES[c.kind] ?? c.kind), h('span', { class: 'num' }, num(c.n))));
   const weeks = h('table', { class: 'feed', style: 'margin-top:10px' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'r' }, 'Merchant requests'), h('th', { class: 'r' }, 'Bulk email'), h('th', { class: 'r' }, 'Notifications'), h('th', { class: 'r' }, 'Bulk share'))));
@@ -70,8 +88,7 @@ export async function renderReview(shell: Shell): Promise<void> {
     tb.append(h('tr', {}, h('td', {}, shortDate(w.week)), h('td', { class: 'r num' }, num(w.merchant_request)), h('td', { class: 'r num' }, num(w.bulk_email)), h('td', { class: 'r num' }, num(w.notification)), h('td', { class: 'r num' }, total ? `${((100 * w.bulk_email) / total).toFixed(0)}%` : '')));
   }
   weeks.append(tb);
-  counts.append(weeks);
-  body.append(counts);
+  counts.append(h('details', {}, h('summary', { class: 'muted', style: 'cursor:pointer;margin-top:8px' }, 'Week by week'), h('div', { class: 'scroll' }, weeks)));
 
   const languageCheck = (rows: Review['languages']) => {
     const card = h('section', { class: 'section' }, h('header', {}, h('h2', {}, 'Language check'), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, 'Random messages, non-English first. Is the stored language right? Short messages inherit the conversation language.')));
@@ -79,25 +96,10 @@ export async function renderReview(shell: Shell): Promise<void> {
     const tb = h('tbody');
     for (const r of rows) tb.append(h('tr', {}, h('td', {}, r.snippet), h('td', {}, LANGUAGE_NAMES[r.messageLang ?? ''] ?? r.messageLang ?? ''), h('td', {}, LANGUAGE_NAMES[r.conversationLang ?? ''] ?? r.conversationLang ?? ''), h('td', { class: 'r num' }, num(r.length))));
     table.append(tb);
-    card.append(table);
+    card.append(h('div', { class: 'scroll' }, table));
     return card;
   };
-  // ---- topics: is the grouping coherent? ----
-  const topicsRes = (await (await fetch('/api/review/topics')).json()) as TopicReview;
-  if (topicsRes.topicCount > 0) {
-    const card = h('section', { class: 'section', 'data-review': 'topics' }, h('header', {}, h('h2', {}, 'Topics: do these groups mean one thing?'), h('span', { class: 'count' }, `${topicsRes.topics.length} of ${num(topicsRes.topicCount)}`), h('span', { class: 'muted small' }, `${num(topicsRes.coverage.withTopic)} of ${num(topicsRes.coverage.conversations)} merchant requests have a topic. The 5 largest, then 10 at random. Each shows the 2 requests closest to the centre and 3 random members.`)));
-    for (const t of topicsRes.topics) {
-      const box = h('div', { style: 'padding:12px 14px;border-top:1px solid #ece6da' },
-        h('div', {}, h('b', {}, t.title ?? '(no title)'), t.label ? h('span', { class: `tag ${t.label}` }, t.label) : null, h('span', { class: 'muted small', style: 'margin-left:8px' }, `${appName(t.app)} · ${num(t.size)} requests · ${t.firstWeek ?? ''} to ${t.lastWeek ?? ''} · tightness ${(t.cohesion ?? 0).toFixed(2)}${t.titleSource === 'phrases' ? ' · title from phrases' : ''}`)),
-        h('div', { class: 'muted small', style: 'margin:3px 0 6px' }, t.phrases.map((p) => `${p.phrase} ${Math.round(p.share * 100)}%`).join(' · ')),
-      );
-      for (const e of t.examples) {
-        box.append(h('div', { class: 'match', style: 'padding:5px 0' }, h('div', { class: 'meta' }, h('span', {}, e.date), h('span', {}, LANGUAGE_NAMES[e.lang] ?? e.lang), h('span', {}, e.picked), h('span', {}, `closeness ${e.closeness}`), h('a', { href: e.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom')), h('div', { class: 'snippet' }, e.snippet)));
-      }
-      card.append(box);
-    }
-    body.append(card);
-  }
+  body.append(counts);
 
   const section = (title: string, blurb: string, rows: Sample[]) => {
     const card = h('section', { class: 'section', 'data-review': title }, h('header', {}, h('h2', {}, title), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, blurb)));
