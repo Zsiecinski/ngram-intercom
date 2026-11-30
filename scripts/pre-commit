@@ -1,0 +1,50 @@
+#!/bin/sh
+# Blocks commits that contain database files, env files, raw samples, or
+# strings that look like credentials. Installed by `npm run setup`.
+set -u
+fail=0
+
+files=$(git diff --cached --name-only --diff-filter=ACMR)
+
+for f in $files; do
+  case "$f" in
+    *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3)
+      echo "pre-commit: database file staged: $f"; fail=1 ;;
+    samples/*|data/*)
+      echo "pre-commit: file in a gitignored data folder staged: $f"; fail=1 ;;
+    .env.example) ;;
+    .env|.env.*|*/.env|*/.env.*)
+      echo "pre-commit: env file staged: $f"; fail=1 ;;
+  esac
+done
+
+# Only inspect added lines of the staged diff.
+added=$(git diff --cached --no-color -U0 --diff-filter=ACMR | grep '^+' | grep -v '^+++' || true)
+
+check() {
+  name=$1
+  pattern=$2
+  hits=$(printf '%s\n' "$added" | grep -E -c -e "$pattern" || true)
+  if [ "$hits" != "0" ]; then
+    echo "pre-commit: $hits added line(s) look like a secret ($name)"
+    fail=1
+  fi
+}
+
+check "Intercom access token"   'dG9rO[A-Za-z0-9_=-]{20,}'
+check "Anthropic API key"       'sk-ant-[A-Za-z0-9_-]{20,}'
+check "OpenAI style key"        'sk-[A-Za-z0-9]{32,}'
+check "GitHub token"            '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}'
+check "GitHub fine grained PAT" 'github_pat_[A-Za-z0-9_]{30,}'
+check "AWS access key id"       'AKIA[0-9A-Z]{16}'
+check "Slack token"             'xox[baprs]-[A-Za-z0-9-]{10,}'
+check "private key block"       '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+check "bearer token literal"    '[Bb]earer +[A-Za-z0-9_=.-]{24,}'
+check "assigned secret literal" '(TOKEN|SECRET|API_KEY|PASSWORD|PASSWD)[A-Z_]*["'"'"']? *[:=] *["'"'"']?[A-Za-z0-9_/+=-]{24,}'
+check "bcrypt hash"             '\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{50,}'
+
+if [ "$fail" != "0" ]; then
+  echo "pre-commit: commit blocked. Remove the items above (matched text is not printed on purpose)."
+  exit 1
+fi
+exit 0

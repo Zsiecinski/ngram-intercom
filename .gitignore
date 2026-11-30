@@ -1,0 +1,22 @@
+# secrets and local env
+.env
+.env.*
+!.env.example
+
+# data, databases, raw API samples (never commit)
+data/
+samples/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# build and deps
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+.DS_Store
