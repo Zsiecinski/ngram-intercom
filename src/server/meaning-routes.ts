@@ -136,7 +136,7 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const handed = hits.filter((h) => (meta.get(h.x.id) as { segment: string }).segment === 'fin_escalated').length;
       const facts = [
         `${hits.length} matching requests in the last ${days} days, from ${new Set(hits.map((h) => h.x.shop ?? h.x.id)).size} shops.`,
-        ...[...byApp].sort((a, c) => c[1] - a[1]).slice(0, 5).map(([k, n]) => `${names.get(k) ?? k}: ${n} requests.`),
+        ...[...byApp].sort((a, c) => c[1] - a[1]).slice(0, 5).map(([k, n]) => `${names.get(k) ?? k}: ${n} request${n === 1 ? "" : "s"}.`),
         `Fin handed ${handed} of the ${hits.length} to a person.`,
       ];
       if (hits.length === 0) return { question: text, answer: 'Nothing in the last 90 days matches that question.', matched: 0, facts: [], conversations: [] };
