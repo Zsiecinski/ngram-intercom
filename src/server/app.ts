@@ -163,7 +163,7 @@ function guardWrite(req: FastifyRequest): void {
 export type RouteModule = (app: FastifyInstance, ctx: Context) => void;
 
 export function buildApp(deps: AppDeps, modules: RouteModule[] = []): FastifyInstance {
-  const app = Fastify({ logger: deps.logLevel ? { level: deps.logLevel } : false, disableRequestLogging: true });
+  const app = Fastify({ logger: deps.logLevel ? { level: deps.logLevel } : false });
   const ctx = new Context(deps);
   const { db } = deps;
 
