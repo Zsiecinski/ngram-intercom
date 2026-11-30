@@ -5,6 +5,7 @@ import { loadAppsConfig, syncAppsToDb } from '../ingest/apps.js';
 import { loadWordLists } from '../ingest/ngrams.js';
 import { buildApp } from './app.js';
 import { moversRoutes } from './movers-routes.js';
+import { reviewRoutes } from './review-routes.js';
 
 async function main(): Promise<void> {
   // The server never calls Intercom, so it does not need the token. It does need the app id for links.
@@ -14,7 +15,7 @@ async function main(): Promise<void> {
   syncAppsToDb(db, loadAppsConfig('config/apps.json'));
   const app = buildApp(
     { db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: loadWordLists('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
-    [moversRoutes],
+    [moversRoutes, reviewRoutes],
   );
   const close = async () => {
     await app.close();

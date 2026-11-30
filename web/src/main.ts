@@ -2,6 +2,7 @@ import './styles.css';
 import { api, type Meta } from './api';
 import { renderChart } from './chart';
 import { renderHome } from './home';
+import { renderReview } from './review';
 import { ago, clear, h, num } from './ui';
 
 export interface Shell {
@@ -62,6 +63,14 @@ async function start(): Promise<void> {
 
   function route(): void {
     const isChart = location.pathname.startsWith('/chart');
+    if (location.pathname.startsWith('/review')) {
+      navHome.className = '';
+      navChart.className = '';
+      document.title = 'Review | ngram';
+      clear(main);
+      void renderReview(shell);
+      return;
+    }
     navHome.className = isChart ? '' : 'on';
     navChart.className = isChart ? 'on' : '';
     document.title = isChart ? 'Chart | ngram' : "What's moving | ngram";

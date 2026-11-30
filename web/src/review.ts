@@ -1,0 +1,85 @@
+import type { Shell } from './main';
+import { clear, h, num, SEGMENT_NAMES, shortDate } from './ui';
+
+interface Sample {
+  id: string;
+  date: string | null;
+  app: string;
+  segment: string;
+  source: string | null;
+  score: number | null;
+  signals: string[];
+  messages: number;
+  length: number;
+  snippet: string;
+  intercomUrl: string;
+}
+
+interface Review {
+  counts: Array<{ kind: string; n: number }>;
+  weeks: Array<{ week: string; merchant_request: number; bulk_email: number; notification: number }>;
+  bulk: Sample[];
+  borderline: Sample[];
+  notification: Sample[];
+}
+
+const KIND_NAMES: Record<string, string> = {
+  merchant_request: 'Merchant request',
+  bulk_email: 'Bulk or marketing email',
+  auto_reply: 'Auto-reply',
+  notification: 'System notification',
+  other: 'No merchant text',
+};
+
+/** A private page for checking the conversation kind detector against real, redacted examples. */
+export async function renderReview(shell: Shell): Promise<void> {
+  const { main, meta } = shell;
+  const appName = (key: string) => meta.apps.find((a) => a.key === key)?.name ?? key;
+  const body = h('div', {}, h('div', { class: 'muted' }, 'Loading samples...'));
+  main.append(body);
+  const res = await fetch('/api/review/kinds');
+  const data = (await res.json()) as Review;
+  clear(body);
+
+  const again = h('button', { class: 'btn' }, 'Show 20 different ones');
+  again.addEventListener('click', () => shell.go('/review', true));
+  body.append(
+    h('div', { class: 'pagehead' }, h('h1', {}, 'Review: what counts as a merchant request'), h('span', { class: 'sub' }, 'Random samples from the stored, redacted text. Nothing here has changed the feed yet.')),
+    h('div', { class: 'bar' }, again),
+  );
+
+  const counts = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('h2', {}, 'All 12 months'));
+  for (const c of data.counts) counts.append(h('div', { class: 'list-row' }, h('span', { class: 'grow' }, KIND_NAMES[c.kind] ?? c.kind), h('span', { class: 'num' }, num(c.n))));
+  const weeks = h('table', { class: 'feed', style: 'margin-top:10px' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'r' }, 'Merchant requests'), h('th', { class: 'r' }, 'Bulk email'), h('th', { class: 'r' }, 'Notifications'), h('th', { class: 'r' }, 'Bulk share'))));
+  const tb = h('tbody');
+  for (const w of data.weeks) {
+    const total = w.merchant_request + w.bulk_email + w.notification;
+    tb.append(h('tr', {}, h('td', {}, shortDate(w.week)), h('td', { class: 'r num' }, num(w.merchant_request)), h('td', { class: 'r num' }, num(w.bulk_email)), h('td', { class: 'r num' }, num(w.notification)), h('td', { class: 'r num' }, total ? `${((100 * w.bulk_email) / total).toFixed(0)}%` : '')));
+  }
+  weeks.append(tb);
+  counts.append(weeks);
+  body.append(counts);
+
+  const section = (title: string, blurb: string, rows: Sample[]) => {
+    const card = h('section', { class: 'section', 'data-review': title }, h('header', {}, h('h2', {}, title), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, blurb)));
+    if (rows.length === 0) card.append(h('div', { class: 'empty' }, 'None.'));
+    for (const r of rows) {
+      card.append(
+        h(
+          'div',
+          { class: 'match', style: 'padding:10px 14px' },
+          h('div', { class: 'meta' }, h('span', {}, r.date ?? ''), h('span', {}, appName(r.app)), h('span', {}, SEGMENT_NAMES[r.segment] ?? r.segment), h('span', {}, `${num(r.messages)} merchant messages`), h('span', {}, `${num(r.length)} characters`), h('b', {}, `score ${r.score ?? 0}`)),
+          h('div', { class: 'snippet' }, r.snippet, r.length > 420 ? ' ...' : ''),
+          h('div', { class: 'muted small' }, r.signals.join(' · ')),
+          h('a', { href: r.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom'),
+        ),
+      );
+    }
+    return card;
+  };
+  body.append(
+    section('Classified as bulk email', 'These would be removed from the feed, totals and outcome stats. They stay searchable behind a toggle.', data.bulk),
+    section('Borderline, kept as merchant requests', 'Email that scored close to the threshold (5) but was kept.', data.borderline),
+    section('Classified as system notifications', 'Also removed from the feed and totals.', data.notification),
+  );
+}

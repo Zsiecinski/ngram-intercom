@@ -183,6 +183,7 @@ export function processConversation(
   const convLanguage = languageCode(attrs.Language);
 
   const messages: MessageRow[] = [];
+  const kindTexts: string[] = [];
   const seenHashes = new Set<string>();
   const dropped = { autoReplies: 0, empty: 0, redactedParts: extracted.redactedParts };
   for (const raw of extracted.messages) {
@@ -197,6 +198,9 @@ export function processConversation(
     }
     // Redaction runs before boilerplate hashing so stored line hashes never depend on raw PII.
     text = redact(text, names);
+    // The kind detector reads the message before boilerplate removal: unsubscribe footers and
+    // other template lines are exactly what the boilerplate pass strips. Never stored.
+    if (/[\p{L}\p{N}]/u.test(text)) kindTexts.push(text);
     // Redact again after lines were removed: removing a line can bring two fragments together.
     text = redact(removeBoilerplate(text, ctx.boilerplate), names);
     if (!/[\p{L}\p{N}]/u.test(text)) {
@@ -232,12 +236,12 @@ export function processConversation(
   const rating = !ignoreCsat && typeof ratingRaw === 'number' && ratingRaw >= 1 && ratingRaw <= 5 ? Math.round(ratingRaw) : null;
   const finLive = finParticipatedLive(conv);
   const segment = deriveSegment(conv);
-  const bodyFp = messages[0] ? bodyFingerprint(messages[0].text) : null;
+  const bodyFp = kindTexts[0] ? bodyFingerprint(kindTexts[0]) : null;
   const kind = excluded
     ? { kind: 'other' as Kind, score: 0, notificationScore: 0, signals: ['excluded'] }
     : classifyKind({
         isEmail,
-        messages: messages.map((m) => m.text),
+        messages: kindTexts,
         subject: conv.source?.subject ?? null,
         segment,
         autoRepliesDropped: dropped.autoReplies,
