@@ -260,6 +260,54 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE conversations ADD COLUMN kind_features TEXT;
   `,
+  // 5: aggregates and the stored feed are kept per language (derived tables, rebuilt from conversations)
+  `
+  DROP TABLE weekly_totals;
+  CREATE TABLE weekly_totals (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    segment TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    conversations INTEGER NOT NULL,
+    shops INTEGER NOT NULL,
+    PRIMARY KEY (week, app_key, segment, lang)
+  ) WITHOUT ROWID;
+  DROP TABLE ngram_weekly;
+  CREATE TABLE ngram_weekly (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    gram TEXT NOT NULL,
+    conv_count INTEGER NOT NULL,
+    shop_count INTEGER NOT NULL,
+    fin_escalated_count INTEGER NOT NULL,
+    rated_count INTEGER NOT NULL,
+    rating_sum INTEGER NOT NULL,
+    PRIMARY KEY (week, app_key, lang, gram)
+  ) WITHOUT ROWID;
+  CREATE INDEX ngram_weekly_gram ON ngram_weekly (gram, app_key, lang, week);
+  DROP TABLE movers;
+  CREATE TABLE movers (
+    week TEXT NOT NULL,
+    app_key TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    list TEXT NOT NULL CHECK (list IN ('rising', 'new', 'falling', 'hidden')),
+    rank INTEGER NOT NULL,
+    gram TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    score REAL NOT NULL,
+    z REAL NOT NULL,
+    lift REAL NOT NULL,
+    cur_count INTEGER NOT NULL,
+    cur_shops INTEGER NOT NULL,
+    reason TEXT,
+    target TEXT,
+    data_json TEXT,
+    PRIMARY KEY (week, app_key, lang, gram)
+  ) WITHOUT ROWID;
+  CREATE INDEX movers_list ON movers (week, app_key, lang, list, rank);
+  `,
 ];
 
 export function migrate(db: Db): void {

@@ -1,7 +1,7 @@
 import { api, type Feed, type FeedRow, qs } from './api';
 import type { Shell } from './main';
 import { matchList } from './matches';
-import { addDays, clear, h, LABEL_NAMES, num, pct, pp, shortDate, sparkline } from './ui';
+import { addDays, clear, h, LABEL_NAMES, LANGUAGE_NAMES, num, pct, pp, shortDate, sparkline } from './ui';
 
 const SECTIONS: Array<{ key: 'watchlist' | 'rising' | 'new' | 'falling'; title: string; blurb: string; empty: string }> = [
   { key: 'watchlist', title: 'Watchlist', blurb: 'Pinned phrases, always shown', empty: 'Nothing pinned yet. Pin a phrase to keep an eye on it every week.' },
@@ -12,18 +12,18 @@ const SECTIONS: Array<{ key: 'watchlist' | 'rising' | 'new' | 'falling'; title: 
 
 export async function renderHome(shell: Shell, params: URLSearchParams): Promise<void> {
   const { meta, main } = shell;
-  const state = { week: params.get('week') ?? '', app: params.get('app') ?? 'all', label: params.get('label') ?? '' };
+  const state = { week: params.get('week') ?? '', app: params.get('app') ?? 'all', label: params.get('label') ?? '', lang: params.get('lang') ?? 'en' };
   const appName = (key: string) => meta.apps.find((a) => a.key === key)?.name ?? key;
   const update = (patch: Partial<typeof state>) => {
     Object.assign(state, patch);
-    shell.go(`/${qs({ week: state.week === meta.lastCompleteWeek ? '' : state.week, app: state.app === 'all' ? '' : state.app, label: state.label })}`);
+    shell.go(`/${qs({ week: state.week === meta.lastCompleteWeek ? '' : state.week, app: state.app === 'all' ? '' : state.app, label: state.label, lang: state.lang === 'en' ? '' : state.lang })}`);
   };
 
   const body = h('div', {}, h('div', { class: 'muted' }, 'Loading the feed...'));
   main.append(body);
   let feed: Feed;
   try {
-    feed = await api.movers({ week: state.week, app: state.app, label: state.label });
+    feed = await api.movers({ week: state.week, app: state.app, label: state.label, lang: state.lang });
   } catch (err) {
     clear(body);
     body.append(h('div', { class: 'error' }, err instanceof Error ? err.message : 'Could not load the feed'));
@@ -39,14 +39,20 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     weekSelect.append(h('option', { value: w, selected: w === feed.week }, `${shortDate(w)} to ${shortDate(addDays(w, 6))}${i === 0 ? ' (last complete week)' : ''}`));
   }
   weekSelect.addEventListener('change', () => update({ week: weekSelect.value }));
+  const langSelect = h('select', { 'aria-label': 'Language', 'data-testid': 'lang-picker' });
+  for (const code of [...new Set([...feed.langs, feed.lang])]) langSelect.append(h('option', { value: code, selected: code === feed.lang }, LANGUAGE_NAMES[code] ?? code));
+  langSelect.addEventListener('change', () => update({ lang: langSelect.value }));
   const prev = h('button', { class: 'btn', title: 'Previous week' }, '←');
   const next = h('button', { class: 'btn', title: 'Next week', disabled: feed.week >= feed.lastCompleteWeek }, '→');
   prev.addEventListener('click', () => update({ week: addDays(feed.week, -7) }));
   next.addEventListener('click', () => update({ week: addDays(feed.week, 7) }));
   body.append(
-    h('div', { class: 'pagehead' }, h('h1', {}, "What's moving"), h('span', { class: 'sub' }, `${num(feed.conversations)} conversations with merchant messages in ${feed.app === 'all' ? 'all apps' : appName(feed.app)}`)),
-    h('div', { class: 'bar' }, prev, weekSelect, next),
+    h('div', { class: 'pagehead' }, h('h1', {}, "What's moving"), h('span', { class: 'sub' }, `${num(feed.conversations)} merchant requests in ${feed.app === 'all' ? 'all apps' : appName(feed.app)}${feed.conversationsAllLanguages !== feed.conversations ? ` (${num(feed.conversationsAllLanguages)} across all languages)` : ''}`)),
+    h('div', { class: 'bar' }, prev, weekSelect, next, langSelect, h('span', { class: 'muted small' }, feed.lang === 'en' ? 'English conversations only. Other languages have their own feed.' : `${LANGUAGE_NAMES[feed.lang] ?? feed.lang} conversations only.`)),
   );
+  if (!feed.enoughHistory) {
+    body.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, `Not enough ${LANGUAGE_NAMES[feed.lang] ?? feed.lang} history here to tell a change from chance: ${num(feed.history)} conversations in the 12 weeks before. Nothing is ranked.`));
+  }
 
   // ---- app tabs ----
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
@@ -78,13 +84,13 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
       { class: 'drawer', 'data-testid': 'drawer' },
       h('header', {}, h('h2', {}, `"${row.gram}"`), close),
       h('div', { class: 'muted small' }, `${shortDate(feed.week)} to ${shortDate(feed.weekEnd)}, ${feed.app === 'all' ? 'all apps' : appName(feed.app)}`),
-      matchList({ q: row.query, series: 0, bucket: 'week', bucketKey: feed.week, from: feed.week, to: feed.weekEnd, apps: scopeApp }, appName),
+      matchList({ q: row.query, series: 0, bucket: 'week', bucketKey: feed.week, from: feed.week, to: feed.weekEnd, apps: scopeApp, langs: feed.lang }, appName),
     );
     close.addEventListener('click', () => drawer?.remove());
     document.body.append(drawer);
   };
 
-  const chartHref = (row: FeedRow) => `/chart${qs({ q: row.query, apps: scopeApp, to: feed.weekEnd })}`;
+  const chartHref = (row: FeedRow) => `/chart${qs({ q: row.query, apps: scopeApp, to: feed.weekEnd, langs: feed.lang })}`;
   const act = async (row: FeedRow, action: 'pin' | 'mute' | 'restore') => {
     await api.phrase(row.gram, action, { app: scopeApp, week: feed.week });
     shell.go(location.pathname + location.search, true);
@@ -169,7 +175,7 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   hiddenLink.addEventListener('click', async () => {
     hiddenBox.hidden = !hiddenBox.hidden;
     if (hiddenBox.hidden || hiddenBox.childElementCount > 0) return;
-    const { hidden } = await api.hidden({ app: scopeApp, week: feed.week });
+    const { hidden } = await api.hidden({ app: scopeApp, week: feed.week, lang: feed.lang });
     if (hidden.length === 0) {
       hiddenBox.append(h('div', { class: 'empty' }, 'Nothing was hidden.'));
       return;

@@ -39,7 +39,12 @@ export interface Feed {
   week: string;
   weekEnd: string;
   app: string;
+  lang: string;
+  langs: string[];
   conversations: number;
+  conversationsAllLanguages: number;
+  enoughHistory: boolean;
+  history: number;
   lastCompleteWeek: string;
   apps: string[];
   labels: string[];
@@ -140,8 +145,8 @@ export function qs(params: Record<string, string | number | boolean | null | und
 export const api = {
   meta: () => request<Meta>('GET', '/api/apps'),
   status: () => request<Record<string, any>>('GET', '/api/status'), // eslint-disable-line @typescript-eslint/no-explicit-any
-  movers: (p: { app?: string; week?: string; label?: string }) => request<Feed>('GET', `/api/movers${qs(p)}`),
-  hidden: (p: { app?: string; week?: string }) => request<{ hidden: FeedRow[] }>('GET', `/api/movers/hidden${qs(p)}`),
+  movers: (p: { app?: string; week?: string; label?: string; lang?: string }) => request<Feed>('GET', `/api/movers${qs(p)}`),
+  hidden: (p: { app?: string; week?: string; lang?: string }) => request<{ hidden: FeedRow[] }>('GET', `/api/movers/hidden${qs(p)}`),
   phrase: (gram: string, action: 'pin' | 'mute' | 'restore', body: { app?: string; week?: string } = {}) =>
     request<{ status: string }>('POST', `/api/phrases/${encodeURIComponent(gram)}/${action}`, body),
   series: (query: string) => request<SeriesResponse>('GET', `/api/series${query}`),

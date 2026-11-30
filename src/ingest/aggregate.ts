@@ -51,26 +51,29 @@ function weekFilter(weeks: string[] | undefined, column = 'week'): { sql: string
   return { sql: ` AND ${column} IN (${weeks.map(() => '?').join(', ')})`, params: weeks };
 }
 
+/** Language key for aggregates: the conversation language, or "und" when unknown. */
+export const LANG_SQL = `COALESCE(language, 'und')`;
+
 /**
- * weekly_totals holds one row per (week, app, segment) plus rollups where app and/or segment is "*".
- * Distinct shops cannot be summed across rows, so the rollups are computed, not added up.
+ * weekly_totals holds one row per (week, app, segment, language) plus rollups where any of app,
+ * segment and language is "*". Distinct shops cannot be summed across rows, so the rollups are
+ * computed, not added up.
  */
 export function rebuildWeeklyTotals(db: Db, weeks?: string[]): void {
   const f = weekFilter(weeks);
   db.transaction(() => {
     db.prepare(`DELETE FROM weekly_totals WHERE 1 = 1${f.sql}`).run(...f.params);
-    const groups: Array<[string, string, string]> = [
-      ['app_key', 'segment', 'week, app_key, segment'],
-      ['app_key', `'${ALL}'`, 'week, app_key'],
-      [`'${ALL}'`, 'segment', 'week, segment'],
-      [`'${ALL}'`, `'${ALL}'`, 'week'],
-    ];
-    for (const [app, segment, groupBy] of groups) {
-      db.prepare(
-        `INSERT INTO weekly_totals (week, app_key, segment, conversations, shops)
-         SELECT week, ${app}, ${segment}, COUNT(*), COUNT(DISTINCT shop_key)
-         FROM conversations WHERE ${CORPUS}${f.sql} GROUP BY ${groupBy}`,
-      ).run(...f.params);
+    for (const app of ['app_key', `'${ALL}'`]) {
+      for (const segment of ['segment', `'${ALL}'`]) {
+        for (const lang of [LANG_SQL, `'${ALL}'`]) {
+          const groupBy = ['week', app, segment, lang].filter((x) => !x.startsWith("'")).join(', ');
+          db.prepare(
+            `INSERT INTO weekly_totals (week, app_key, segment, lang, conversations, shops)
+             SELECT week, ${app}, ${segment}, ${lang}, COUNT(*), COUNT(DISTINCT shop_key)
+             FROM conversations WHERE ${CORPUS}${f.sql} GROUP BY ${groupBy}`,
+          ).run(...f.params);
+        }
+      }
     }
   })();
 }
@@ -86,32 +89,37 @@ interface GramStat {
 
 export const NGRAM_MIN_CONVS = 3;
 
-/** Rebuilds ngram_weekly for the given weeks (all weeks when omitted), one week at a time. */
+/**
+ * Rebuilds ngram_weekly for the given weeks (all weeks when omitted), one week at a time.
+ * A conversation's phrases are counted under its own language only, per app and for all apps,
+ * so a phrase is always compared with conversations in the same language.
+ */
 export function rebuildNgramWeekly(db: Db, lists: WordLists, weeks?: string[], minConvs = NGRAM_MIN_CONVS): { weeks: number; rows: number } {
   const target =
     weeks ?? (db.prepare(`SELECT DISTINCT week FROM conversations WHERE ${CORPUS} ORDER BY week`).all() as Array<{ week: string }>).map((r) => r.week);
-  const convStmt = db.prepare(`SELECT id, app_key, shop_key, segment, rating FROM conversations WHERE ${CORPUS} AND week = ?`);
+  const convStmt = db.prepare(`SELECT id, app_key, ${LANG_SQL} AS lang, shop_key, segment, rating FROM conversations WHERE ${CORPUS} AND week = ?`);
   const msgStmt = db.prepare(
     `SELECT m.conversation_id AS cid, m.text FROM messages m JOIN conversations c ON c.id = m.conversation_id
      WHERE c.week = ? AND m.is_dup = 0 ORDER BY m.conversation_id, m.seq`,
   );
   const insert = db.prepare(
-    `INSERT INTO ngram_weekly (week, app_key, n, gram, conv_count, shop_count, fin_escalated_count, rated_count, rating_sum)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ngram_weekly (week, app_key, lang, n, gram, conv_count, shop_count, fin_escalated_count, rated_count, rating_sum)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let rows = 0;
   for (const week of target) {
-    const convs = convStmt.all(week) as Array<{ id: string; app_key: string; shop_key: string; segment: string; rating: number | null }>;
+    const convs = convStmt.all(week) as Array<{ id: string; app_key: string; lang: string; shop_key: string; segment: string; rating: number | null }>;
     const texts = new Map<string, string[]>();
     for (const m of msgStmt.all(week) as Array<{ cid: string; text: string }>) {
       const list = texts.get(m.cid);
       if (list) list.push(m.text);
       else texts.set(m.cid, [m.text]);
     }
-    const stats = new Map<string, Map<string, GramStat>>(); // app -> gram -> stat
+    const stats = new Map<string, Map<string, GramStat>>(); // "app|lang" -> gram -> stat
     const bump = (app: string, gram: string, n: number, c: (typeof convs)[number]) => {
-      let byGram = stats.get(app);
-      if (!byGram) stats.set(app, (byGram = new Map()));
+      const key = `${app}|${c.lang}`;
+      let byGram = stats.get(key);
+      if (!byGram) stats.set(key, (byGram = new Map()));
       let s = byGram.get(gram);
       if (!s) byGram.set(gram, (s = { n, convs: 0, shops: new Set(), finEscalated: 0, rated: 0, ratingSum: 0 }));
       s.convs += 1;
@@ -131,10 +139,11 @@ export function rebuildNgramWeekly(db: Db, lists: WordLists, weeks?: string[], m
     }
     db.transaction(() => {
       db.prepare('DELETE FROM ngram_weekly WHERE week = ?').run(week);
-      for (const [app, byGram] of stats) {
+      for (const [key, byGram] of stats) {
+        const [app, lang] = key.split('|') as [string, string];
         for (const [gram, s] of byGram) {
           if (s.convs < minConvs) continue;
-          insert.run(week, app, s.n, gram, s.convs, s.shops.size, s.finEscalated, s.rated, s.ratingSum);
+          insert.run(week, app, lang, s.n, gram, s.convs, s.shops.size, s.finEscalated, s.rated, s.ratingSum);
           rows += 1;
         }
       }

@@ -1,5 +1,5 @@
 import type { Shell } from './main';
-import { clear, h, num, SEGMENT_NAMES, shortDate } from './ui';
+import { clear, h, LANGUAGE_NAMES, num, SEGMENT_NAMES, shortDate } from './ui';
 
 interface Sample {
   id: string;
@@ -22,6 +22,7 @@ interface Review {
   borderline: Sample[];
   notification: Sample[];
   unclear: Sample[];
+  languages: Array<{ messageLang: string | null; conversationLang: string | null; length: number; snippet: string }>;
   unclearTotal: number;
 }
 
@@ -62,6 +63,15 @@ export async function renderReview(shell: Shell): Promise<void> {
   counts.append(weeks);
   body.append(counts);
 
+  const languageCheck = (rows: Review['languages']) => {
+    const card = h('section', { class: 'section' }, h('header', {}, h('h2', {}, 'Language check'), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, 'Random messages, non-English first. Is the stored language right? Short messages inherit the conversation language.')));
+    const table = h('table', { class: 'feed' }, h('thead', {}, h('tr', {}, h('th', {}, 'Message'), h('th', { style: 'width:90px' }, 'Message'), h('th', { style: 'width:110px' }, 'Conversation'), h('th', { class: 'r', style: 'width:70px' }, 'Chars'))));
+    const tb = h('tbody');
+    for (const r of rows) tb.append(h('tr', {}, h('td', {}, r.snippet), h('td', {}, LANGUAGE_NAMES[r.messageLang ?? ''] ?? r.messageLang ?? ''), h('td', {}, LANGUAGE_NAMES[r.conversationLang ?? ''] ?? r.conversationLang ?? ''), h('td', { class: 'r num' }, num(r.length))));
+    table.append(tb);
+    card.append(table);
+    return card;
+  };
   const section = (title: string, blurb: string, rows: Sample[]) => {
     const card = h('section', { class: 'section', 'data-review': title }, h('header', {}, h('h2', {}, title), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, blurb)));
     if (rows.length === 0) card.append(h('div', { class: 'empty' }, 'None.'));
@@ -83,6 +93,7 @@ export async function renderReview(shell: Shell): Promise<void> {
     section('Classified as bulk email', 'These would be removed from the feed, totals and outcome stats. They stay searchable behind a toggle.', data.bulk),
     section('Borderline, kept as merchant requests', 'Email that scored close to the threshold (5) but was kept.', data.borderline),
     section('Classified as system notifications', 'Also removed from the feed and totals.', data.notification),
+    languageCheck(data.languages),
     section('Unclear: one unanswered email that asks us nothing', `${num(data.unclearTotal)} conversations in 12 months look like this and are currently kept. Are these merchants we never answered, or unsolicited mail?`, data.unclear),
   );
 }

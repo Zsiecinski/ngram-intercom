@@ -351,7 +351,7 @@ describe('database upsert and aggregates', () => {
     add({ tags: ['gdpr_evey'], brand: 'Staytuned' }); // excluded
     add({ sourceAuthor: admin(), sourceBody: 'outbound only' }); // no merchant text
     rebuildWeeklyTotals(db);
-    const get = (app: string, segment: string) => db.prepare('SELECT conversations, shops FROM weekly_totals WHERE app_key = ? AND segment = ?').get(app, segment);
+    const get = (app: string, segment: string) => db.prepare("SELECT conversations, shops FROM weekly_totals WHERE app_key = ? AND segment = ? AND lang = '*'").get(app, segment);
     expect(get('*', '*')).toEqual({ conversations: 4, shops: 3 });
     expect(get('kiwi', '*')).toEqual({ conversations: 2, shops: 1 });
     expect(get('evey', '*')).toEqual({ conversations: 2, shops: 2 });

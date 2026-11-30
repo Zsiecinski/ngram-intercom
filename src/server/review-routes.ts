@@ -62,6 +62,11 @@ export const reviewRoutes: RouteModule = (app, ctx) => {
       notification: sample("kind = 'notification'"),
       // Unclear: one unanswered email of some length that asks us nothing. Kept for now.
       unclear: sample(UNCLEAR),
+      // 50 random messages with the language stored for them, for a hand check of the detector.
+      languages: (db.prepare(`SELECT m.lang AS messageLang, c.language AS conversationLang, length(m.text) AS length, substr(replace(m.text, char(10), ' / '), 1, 180) AS snippet
+           FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           WHERE c.deleted = 0 AND c.excluded IS NULL AND c.kind = 'merchant_request' AND m.rid IN (SELECT rid FROM messages ORDER BY random() LIMIT 400)
+           ORDER BY (m.lang != 'en') DESC, random() LIMIT 50`).all()),
       unclearTotal: (db.prepare(`SELECT COUNT(*) AS n FROM conversations WHERE ${live} AND merchant_msg_count > 0 AND ${UNCLEAR}`).get() as { n: number }).n,
     };
   });

@@ -133,3 +133,8 @@ export function multiSelect(title: string, options: Array<{ value: string; label
   });
   return wrap;
 }
+
+export const LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English', de: 'German', nl: 'Dutch', es: 'Spanish', fr: 'French', pt: 'Portuguese', it: 'Italian', ja: 'Japanese', zh: 'Chinese',
+  ko: 'Korean', pl: 'Polish', tr: 'Turkish', sv: 'Swedish', da: 'Danish', no: 'Norwegian', fi: 'Finnish', ru: 'Russian', ar: 'Arabic', he: 'Hebrew',
+};

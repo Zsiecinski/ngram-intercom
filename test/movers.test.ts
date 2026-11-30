@@ -48,8 +48,8 @@ describe('scoring maths', () => {
     const totals = new Array<number>(12).fill(200);
     const volatile = [0, 12, 0, 11, 0, 13, 0, 12, 0, 10, 0, 12];
     const steady = new Array<number>(12).fill(6);
-    const v = scoreGram({ cur: 13, curTotal: 200, history: volatile, historyTotals: totals }, P);
-    const s = scoreGram({ cur: 13, curTotal: 200, history: steady, historyTotals: totals }, P);
+    const v = scoreGram({ cur: 15, curTotal: 200, history: volatile, historyTotals: totals }, P);
+    const s = scoreGram({ cur: 15, curTotal: 200, history: steady, historyTotals: totals }, P);
     expect(v.z).toBeLessThan(P.zMin);
     expect(s.z).toBeGreaterThan(P.zMin);
     expect(s.z).toBeGreaterThan(v.z * 2);
@@ -86,7 +86,7 @@ describe('movers on a synthetic dataset', () => {
   beforeAll(() => {
     db = seed();
   });
-  const run = () => computeMovers(db, WEEK, '*', lists, P);
+  const run = () => computeMovers(db, WEEK, '*', 'en', lists, P);
 
   it('the planted real issue ranks first in Rising', () => {
     const r = run();
@@ -121,7 +121,7 @@ describe('movers on a synthetic dataset', () => {
   });
   it('feed numbers match the chart for the same phrase, week and app', () => {
     const stored = runMovers(db, lists, P, { week: WEEK, apps: ['kiwi', 'evey', 'preorder'], now: NOW });
-    expect(stored.rows['*']!.rising).toBeGreaterThan(0);
+    expect(stored.rows['en:*']!.rising).toBeGreaterThan(0);
     for (const app of ['*', 'kiwi']) {
       const row = db.prepare("SELECT data_json FROM movers WHERE week = ? AND app_key = ? AND gram = 'checkout error'").get(WEEK, app) as { data_json: string };
       const data = JSON.parse(row.data_json) as { n: number; N: number; shops: number; spark: number[] };

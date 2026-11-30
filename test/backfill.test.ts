@@ -37,7 +37,7 @@ function snapshot(db: Db) {
     distinctMessages: (db.prepare('SELECT COUNT(DISTINCT id) n FROM messages').get() as { n: number }).n,
     fts: (db.prepare("SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH 'follow'").get() as { n: number }).n,
     queue: db.prepare('SELECT status, COUNT(*) n FROM fetch_queue GROUP BY status ORDER BY status').all(),
-    totals: db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*'").get(),
+    totals: db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*' AND lang = '*'").get(),
     texts: (db.prepare('SELECT id, text FROM messages ORDER BY id').all() as Array<{ id: string; text: string }>).map((m) => `${m.id}:${m.text}`).join('|'),
   };
 }

@@ -98,7 +98,7 @@ describe('incremental sync', () => {
 
   it('purges conversations Intercom reports as deleted, and ones that return 404', async () => {
     const { fake, deps, tick } = await seeded();
-    const totalBefore = deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*'").get();
+    const totalBefore = deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*' AND lang = '*'").get();
     expect(totalBefore).toEqual({ n: 12 });
     fake.opts.deleted = ['c5', 'never-synced'];
     // c7 is updated but then vanishes before we can fetch it
@@ -119,7 +119,7 @@ describe('incremental sync', () => {
     expect(report.notFound).toBe(1);
     expect(count(deps.db, "SELECT COUNT(*) n FROM conversations WHERE deleted = 1")).toBe(2);
     expect(count(deps.db, "SELECT COUNT(*) n FROM messages WHERE conversation_id IN ('c5', 'c7')")).toBe(0);
-    expect(deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*'").get()).toEqual({ n: 10 });
+    expect(deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = '*' AND segment = '*' AND lang = '*'").get()).toEqual({ n: 10 });
   });
 
   it('enforces retention on rows and aggregates', async () => {
@@ -155,7 +155,7 @@ describe('incremental sync', () => {
     const result = remap({ ...deps, apps: edited });
     expect(result.changed).toBe(12);
     expect(count(deps.db, "SELECT COUNT(*) n FROM conversations WHERE app_key = 'evey'")).toBe(12);
-    expect(deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = 'evey' AND segment = '*'").get()).toEqual({ n: 12 });
+    expect(deps.db.prepare("SELECT SUM(conversations) n FROM weekly_totals WHERE app_key = 'evey' AND segment = '*' AND lang = '*'").get()).toEqual({ n: 12 });
     expect(count(deps.db, "SELECT COUNT(*) n FROM weekly_totals WHERE app_key = 'kiwi'")).toBe(0);
     expect(fake.log.length).toBe(calls);
   });

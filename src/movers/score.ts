@@ -24,6 +24,12 @@ export interface MoversParams {
   /** Falling needs z below -zMin, lift below this, and enough history to fall from. */
   fallLiftMax: number;
   fallMinHistory: number;
+  /** Falling needs the chance of a count this low, given its history, to be below this (exact Poisson). */
+  fallPMax: number;
+  /** A token in more than this share of a language's conversations is a function word. */
+  functionWordShare: number;
+  /** Conversations a language needs in an app over the trailing weeks before its phrases can rank. */
+  langMinHistory: number;
   fallMinWeeks: number;
   /** New means at most this many conversations in the prior weeks. */
   newMaxPrior: number;
@@ -55,6 +61,9 @@ export const DEFAULT_PARAMS: MoversParams = {
   liftMin: 1.5,
   fallLiftMax: 0.5,
   fallMinHistory: 20,
+  fallPMax: 0.01,
+  functionWordShare: 0.1,
+  langMinHistory: 30,
   fallMinWeeks: 6,
   newMaxPrior: 1,
   liftPrior: 2,
@@ -134,7 +143,10 @@ export function scoreGram(input: GramInput, p: MoversParams): GramScore {
   const shares = input.history.map((c, i) => (input.historyTotals[i]! > 0 ? c / input.historyTotals[i]! : 0));
   const historySum = input.history.reduce((a, b) => a + b, 0);
   const volume = input.historyTotals.reduce((a, b) => a + b, 0);
-  const baseShare = (historySum + p.basePriorConvs) / (volume + p.basePriorVolume);
+  // The prior is capped at 5% of the real volume: a fixed 250 pseudo-conversations would swamp a
+  // small language (72 German conversations in 12 weeks) and make every word look like a spike.
+  const priorVolume = Math.min(p.basePriorVolume, volume * 0.05);
+  const baseShare = (historySum + Math.min(p.basePriorConvs, priorVolume)) / (volume + priorVolume);
   const curShare = input.curTotal > 0 ? input.cur / input.curTotal : 0;
   const expected = baseShare * input.curTotal;
   const lift = (input.cur + p.liftPrior) / (expected + p.liftPrior);
@@ -222,4 +234,16 @@ export function poissonUpperTail(k: number, lambda: number): number {
     below += term;
   }
   return Math.max(0, 1 - below);
+}
+
+/** P(X <= k) for a Poisson variable with mean lambda: how likely a count this low is by chance. */
+export function poissonLowerTail(k: number, lambda: number): number {
+  if (lambda <= 0) return 1;
+  let term = Math.exp(-lambda);
+  let sum = term;
+  for (let i = 1; i <= k; i++) {
+    term *= lambda / i;
+    sum += term;
+  }
+  return Math.min(1, sum);
 }
