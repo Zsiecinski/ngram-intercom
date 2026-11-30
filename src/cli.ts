@@ -51,6 +51,16 @@ async function check(): Promise<number> {
 async function main(argv: string[]): Promise<number> {
   const name = argv[0];
   if (name === 'check') return check();
+  if (name === 'discover') {
+    const { discoverAnalyze, discoverFetch } = await import('./discover.js');
+    const sub = argv[1] ?? 'all';
+    if (sub === 'fetch' || sub === 'all') {
+      const config = loadConfig();
+      await discoverFetch(config, createLogger(config.logLevel));
+    }
+    if (sub === 'analyze' || sub === 'all') console.log(JSON.stringify(discoverAnalyze()));
+    return 0;
+  }
   if (!name || !(name in planned)) {
     console.error('Usage: tsx src/cli.ts <command>\n');
     console.error(`  ${'check'.padEnd(18)} live Intercom connectivity check`);
