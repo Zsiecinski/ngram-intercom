@@ -232,7 +232,7 @@ export function computeMovers(db: Db, week: string, app: string, lists: WordList
     }
     if (s.lift < p.liftMin) continue;
     const c: Candidate = { gram, n: cur.n, cur: cur.cur, shops: cur.shops, score: s.risingScore, z: s.z, lift: s.lift, target: 'rising' };
-    if (passes(c, s.z < p.zMin)) accepted.push(c);
+    if (passes(c, s.z < p.zMin || s.pValue > p.pMax)) accepted.push(c);
   }
 
   // Exact history for grams with no stored history, largest first, bounded to keep the job quick.
@@ -248,7 +248,7 @@ export function computeMovers(db: Db, week: string, app: string, lists: WordList
     const s = scoreGram({ cur: c.cur, curTotal, history: prior, historyTotals }, p);
     if (s.lift < p.liftMin) continue;
     const rising: Candidate = { ...c, score: s.risingScore, z: s.z, lift: s.lift, target: 'rising' };
-    if (s.z < p.zMin && stateFor(states, c.gram, app).allow === 0) hide(rising, 'volatility');
+    if ((s.z < p.zMin || s.pValue > p.pMax) && stateFor(states, c.gram, app).allow === 0) hide(rising, 'volatility');
     else accepted.push(rising);
   }
 

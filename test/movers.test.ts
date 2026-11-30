@@ -4,7 +4,7 @@ import { silentLogger } from '../src/logger.js';
 import { type ClassifyFn, classifyGrams, sendable } from '../src/movers/classify.js';
 import { runMoversJob, setClassifierConfirmed } from '../src/movers/job.js';
 import { computeMovers, runMovers } from '../src/movers/run.js';
-import { collapseOverlaps, DEFAULT_PARAMS, evenness, median, quantile, scoreGram } from '../src/movers/score.js';
+import { collapseOverlaps, DEFAULT_PARAMS, evenness, median, poissonUpperTail, quantile, scoreGram } from '../src/movers/score.js';
 import { runSeries } from '../src/query/engine.js';
 import { parseQuery } from '../src/query/parser.js';
 import { buildApp } from '../src/server/app.js';
@@ -32,6 +32,17 @@ describe('scoring maths', () => {
     const tiny = scoreGram({ cur: 3, curTotal: 200, history: new Array<number>(12).fill(0), historyTotals: totals }, P);
     expect(tiny.lift).toBeLessThan(2.5);
     expect(tiny.lift).toBeGreaterThan(1);
+  });
+  it('small counts must beat chance exactly, not approximately', () => {
+    expect(poissonUpperTail(0, 3)).toBe(1);
+    expect(poissonUpperTail(5, 1)).toBeCloseTo(0.00366, 4);
+    expect(poissonUpperTail(8, 1)).toBeLessThan(P.pMax);
+    expect(poissonUpperTail(5, 1)).toBeGreaterThan(P.pMax);
+    const totals = new Array<number>(12).fill(380);
+    // 5 conversations where about 1 is expected: plausible by chance across 46,000 phrases
+    expect(scoreGram({ cur: 5, curTotal: 380, history: new Array<number>(12).fill(1), historyTotals: totals }, P).pValue).toBeGreaterThan(P.pMax);
+    // 12 where about 1 is expected: not chance
+    expect(scoreGram({ cur: 12, curTotal: 380, history: new Array<number>(12).fill(1), historyTotals: totals }, P).pValue).toBeLessThan(P.pMax);
   });
   it('a routinely volatile phrase must clear a higher bar', () => {
     const totals = new Array<number>(12).fill(200);

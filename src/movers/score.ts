@@ -18,6 +18,8 @@ export interface MoversParams {
   evenMinAppVolume: number;
   /** Rising needs at least this robust z-score against its own history, and this smoothed lift. */
   zMin: number;
+  /** Rising also needs the chance of seeing this many conversations, given its history, to be below this. */
+  pMax: number;
   liftMin: number;
   /** Falling needs z below -zMin, lift below this, and enough history to fall from. */
   fallLiftMax: number;
@@ -49,6 +51,7 @@ export const DEFAULT_PARAMS: MoversParams = {
   evenMinApps: 3,
   evenMinAppVolume: 300,
   zMin: 3,
+  pMax: 0.0001,
   liftMin: 1.5,
   fallLiftMax: 0.5,
   fallMinHistory: 20,
@@ -111,6 +114,8 @@ export interface GramScore {
   fallingScore: number;
   historySum: number;
   historyWeeksPresent: number;
+  /** Probability of at least `cur` conversations if the phrase were at its usual level (Poisson). */
+  pValue: number;
 }
 
 const Z_CAP = 12;
@@ -148,6 +153,7 @@ export function scoreGram(input: GramInput, p: MoversParams): GramScore {
   const fallingScore = lift < 1 && zDown < 0 ? Math.min(-zDown, Z_CAP) * Math.log2(1 / lift) * Math.log(1 + lost) : 0;
   return {
     curShare, baseShare, expected, lift, z, zDown, risingScore, fallingScore, historySum,
+    pValue: poissonUpperTail(input.cur, expected),
     historyWeeksPresent: input.history.filter((c) => c > 0).length,
   };
 }
@@ -199,4 +205,21 @@ export function collapseOverlaps<T extends Collapsible>(items: T[], stopwords: R
     kept: items.filter((it) => !dropped.has(it.gram)),
     dropped: items.filter((it) => dropped.has(it.gram)).map((item) => ({ item, into: dropped.get(item.gram)! })),
   };
+}
+
+/**
+ * P(X >= k) for a Poisson variable with mean lambda. With tens of thousands of phrases tested each
+ * week, a normal approximation lets too many small counts through: 5 conversations where 1 is
+ * expected happens by chance about once in 200 phrases. The exact tail is strict where counts are small.
+ */
+export function poissonUpperTail(k: number, lambda: number): number {
+  if (k <= 0) return 1;
+  if (lambda <= 0) return 0;
+  let term = Math.exp(-lambda);
+  let below = term;
+  for (let i = 1; i < k; i++) {
+    term *= lambda / i;
+    below += term;
+  }
+  return Math.max(0, 1 - below);
 }
