@@ -161,7 +161,7 @@ export interface InsightFeed {
   computedAt: number | null;
   floor: number;
   topCount: number;
-  brief: { conversations: number; shops: number; bullets: string[]; perApp: Array<{ app: string; name: string; conversations: number; change: number | null; top: string | null }> } | null;
+  brief: { conversations: number; shops: number; bullets: string[]; written?: string[]; perApp: Array<{ app: string; name: string; conversations: number; change: number | null; top: string | null }> } | null;
   insights: Insight[];
   continuing: Insight[];
   hidden: Array<{ key: string; app: string; title: string; tag: string; shops: number; reason: string }>;

@@ -55,7 +55,7 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   if (!feed.brief) {
     brief.append(h('p', { class: 'muted' }, 'This week has not been scored yet. The nightly job scores the last complete week.'));
   } else {
-    brief.append(h('ul', {}, ...feed.brief.bullets.map((b) => h('li', {}, b))));
+    brief.append(h('ul', {}, ...(feed.brief.written ?? feed.brief.bullets).map((b) => h('li', {}, b))));
     if (feed.brief.perApp.length > 0) {
       const list = h('div', { class: 'perapp' });
       for (const a of feed.brief.perApp) {

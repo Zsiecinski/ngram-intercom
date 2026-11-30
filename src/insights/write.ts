@@ -219,3 +219,108 @@ export async function enrichInsights(db: Db, week: string, opts: { write: WriteF
   }
   return result;
 }
+
+// ---- weekly brief ---------------------------------------------------------------
+
+const BriefOut = z.object({ bullets: z.array(z.string()) });
+
+const BRIEF_SYSTEM = `You write "This week in support" for a small support team for Shopify apps: 3 to 6 short bullets.
+
+You get the computed facts for the week and the insights found, each with what merchants are asking and a next step.
+
+Rules:
+- Lead with what matters most to act on, not with the totals. One bullet may give the overall volume.
+- Each bullet is one sentence of at most 30 words, plain English, and says what happened and, where there is one, what to do.
+- Use only numbers that appear in the facts, exactly as given. Do not compute new numbers.
+- Never mention a shop, store or person by name. Never use em dashes. No headings, no bold.`;
+
+export interface BriefInput {
+  scope: string;
+  facts: string[];
+  insights: Array<{ app: string; tag: string; title: string; what: string; asking: string; nextStep: string }>;
+}
+
+export function briefPayload(input: BriefInput): string {
+  const insights = input.insights.map((i, n) => `${n + 1}. [${i.tag}] ${i.app}: ${i.title}\n   Numbers: ${i.what}${i.asking ? `\n   Asking: ${i.asking}` : ''}${i.nextStep ? `\n   Next step: ${i.nextStep}` : ''}`).join('\n');
+  return `Scope: ${input.scope}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nInsights, strongest first:\n${insights || '(none)'}`;
+}
+
+/** Keeps a bullet only if every number in it appears in the source facts. */
+export function checkBullets(bullets: string[], source: string): { bullets: string[]; dropped: number } {
+  const numbers = (text: string) => (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, '').replace(/\.0+$/, ''));
+  const allowed = new Set(numbers(source));
+  const kept: string[] = [];
+  let dropped = 0;
+  for (const raw of bullets) {
+    const b = raw.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/^[-*\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (!b || b.length > 320 || MARKER_RE.test(b) || numbers(b).some((n) => !allowed.has(n))) {
+      dropped += 1;
+      continue;
+    }
+    kept.push(b);
+  }
+  return { bullets: kept.slice(0, 6), dropped };
+}
+
+export type BriefFn = (input: BriefInput, model: string) => Promise<string[] | null>;
+
+export const claudeBrief: BriefFn = async (input, model) => {
+  const client = new Anthropic();
+  const response = await client.messages.parse({ model, max_tokens: 3000, system: BRIEF_SYSTEM, messages: [{ role: 'user', content: briefPayload(input) }], output_config: { format: zodOutputFormat(BriefOut) } });
+  if (response.stop_reason === 'refusal' || !response.parsed_output) return null;
+  return response.parsed_output.bullets;
+};
+
+/** Rewrites the stored briefs of one week. A brief keeps its template bullets if fewer than 3 written ones pass the check. */
+export async function enrichBriefs(db: Db, week: string, opts: { write: BriefFn; model: string; logger?: Logger }, now: number): Promise<{ written: number; cached: number; kept: number; bulletsDropped: number }> {
+  const briefs = db.prepare('SELECT app_key, data_json FROM briefs WHERE week = ?').all(week) as Array<{ app_key: string; data_json: string }>;
+  const rows = db.prepare("SELECT app_key, shops, title, data_json FROM insights WHERE week = ? AND status = 'shown' ORDER BY impact DESC").all(week) as Array<{ app_key: string; shops: number; title: string; data_json: string }>;
+  const appNames = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
+  const cacheGet = db.prepare('SELECT data_json FROM insight_texts WHERE cache_key = ?');
+  const cachePut = db.prepare('INSERT INTO insight_texts (cache_key, data_json, created_at) VALUES (?, ?, ?) ON CONFLICT (cache_key) DO UPDATE SET data_json = excluded.data_json, created_at = excluded.created_at');
+  const save = db.prepare('UPDATE briefs SET data_json = ? WHERE week = ? AND app_key = ?');
+  const result = { written: 0, cached: 0, kept: 0, bulletsDropped: 0 };
+  for (const b of briefs) {
+    const brief = JSON.parse(b.data_json) as { conversations: number; bullets: string[]; written?: string[] };
+    if (b.app_key !== 'all' && brief.conversations < 10) continue;
+    const mine = rows.filter((r) => (b.app_key === 'all' ? r.shops >= 5 : r.app_key === b.app_key)).slice(0, 6);
+    const input: BriefInput = {
+      scope: b.app_key === 'all' ? 'all apps' : (appNames.get(b.app_key) ?? b.app_key),
+      facts: brief.bullets,
+      insights: mine.map((r) => {
+        const d = JSON.parse(r.data_json) as InsightData;
+        return { app: appNames.get(r.app_key) ?? r.app_key, tag: d.tag, title: r.title, what: d.what, asking: d.written?.asking ?? '', nextStep: d.written?.nextStep ?? '' };
+      }),
+    };
+    const payload = briefPayload(input);
+    const key = createHash('sha256').update(`brief\n${opts.model}\n${payload}`).digest('hex');
+    let bullets: string[] | null = null;
+    const hit = cacheGet.get(key) as { data_json: string } | undefined;
+    if (hit) {
+      bullets = JSON.parse(hit.data_json) as string[];
+      result.cached += 1;
+    } else {
+      try {
+        const raw = await opts.write(input, opts.model);
+        if (raw) {
+          const checked = checkBullets(raw, payload);
+          result.bulletsDropped += checked.dropped;
+          if (checked.bullets.length >= 3) bullets = checked.bullets;
+        }
+      } catch (err) {
+        opts.logger?.warn({ err: err instanceof Error ? err.name : 'error' }, 'brief text failed');
+      }
+      if (bullets) {
+        cachePut.run(key, JSON.stringify(bullets), now);
+        result.written += 1;
+      }
+    }
+    if (!bullets) {
+      result.kept += 1;
+      continue;
+    }
+    brief.written = bullets;
+    save.run(JSON.stringify(brief), week, b.app_key);
+  }
+  return result;
+}

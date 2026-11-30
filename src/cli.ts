@@ -225,12 +225,15 @@ async function insightsCommand(opts: Record<string, string>): Promise<Record<str
     // redacted_text mode: Claude writes the text for the newest week from redacted excerpts and
     // reads the closest help articles. Older weeks only with --write-all.
     if (config.insightMode === 'redacted_text' && config.anthropicApiKey && opts['no-write'] !== 'true') {
-      const { claudeWrite, enrichInsights } = await import('./insights/write.js');
+      const { claudeBrief, claudeWrite, enrichBriefs, enrichInsights } = await import('./insights/write.js');
       const { loadClassifierConfig } = await import('./movers/classify.js');
       const model = loadClassifierConfig().model;
       const logger = createLogger(config.logLevel);
       const written: Record<string, unknown> = {};
-      for (const week of opts['write-all'] === 'true' ? weeks : weeks.slice(-1)) written[week] = await enrichInsights(db, week, { write: claudeWrite, model, logger }, now);
+      for (const week of opts['write-all'] === 'true' ? weeks : weeks.slice(-1)) {
+        const insights = await enrichInsights(db, week, { write: claudeWrite, model, logger }, now);
+        written[week] = { ...insights, briefs: await enrichBriefs(db, week, { write: claudeBrief, model, logger }, now) };
+      }
       out.written = written;
     } else {
       out.written = { skipped: config.insightMode !== 'redacted_text' ? 'INSIGHT_MODE is phrases_only' : !config.anthropicApiKey ? 'ANTHROPIC_API_KEY is not set' : 'turned off for this run' };

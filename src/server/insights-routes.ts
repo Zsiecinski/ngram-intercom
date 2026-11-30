@@ -87,8 +87,14 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       const floor = appKey === 'all' ? params.floorAll : params.floorApp;
       const rows = db.prepare(`SELECT * FROM insights WHERE week = ? ${appKey === 'all' ? '' : 'AND app_key = ?'} ORDER BY impact DESC`).all(...(appKey === 'all' ? [week] : [week, appKey])) as Row[];
       const feedback = new Map((db.prepare('SELECT key, useful, reason FROM insight_feedback WHERE week = ?').all(week) as Array<{ key: string; useful: number; reason: string | null }>).map((f) => [f.key, f]));
-      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor);
-      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor));
+      // Earlier feedback on the same theme carries forward: each "not useful" in the 8 weeks
+      // before halves its rank, two or more hide it, and a "useful" lifts it a little.
+      const past = new Map((db.prepare('SELECT key, SUM(useful = 0) AS no, SUM(useful = 1) AS yes FROM insight_feedback WHERE week < ? AND week >= ? GROUP BY key').all(week, shiftWeek(week, -8)) as Array<{ key: string; no: number; yes: number }>).map((f) => [f.key, f]));
+      const muted = (r: Row) => (past.get(r.key)?.no ?? 0) >= 2;
+      const rank = (r: Row) => r.impact * 0.5 ** (past.get(r.key)?.no ?? 0) * ((past.get(r.key)?.yes ?? 0) > 0 ? 1.25 : 1);
+      rows.sort((a, b) => rank(b) - rank(a));
+      const visible = rows.filter((r) => r.status === 'shown' && r.shops >= floor && !muted(r));
+      const hidden = rows.filter((r) => !(r.status === 'shown' && r.shops >= floor && !muted(r)));
       const briefRow = db.prepare('SELECT data_json FROM briefs WHERE week = ? AND app_key = ?').get(week, appKey) as { data_json: string } | undefined;
       const computed = (db.prepare('SELECT MAX(created_at) AS at FROM insights WHERE week = ?').get(week) as { at: number | null }).at;
       const apps = (db.prepare(`SELECT app_key AS app, COUNT(*) AS n FROM conversations WHERE ${CORPUS} AND week = ? GROUP BY app_key ORDER BY n DESC`).all(week) as Array<{ app: string; n: number }>).map((r) => r.app);
@@ -101,7 +107,7 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
         brief: briefRow ? (JSON.parse(briefRow.data_json) as Brief) : null,
         insights: visible.filter((r) => r.continuing === 0).map((r) => present(r, feedback)),
         continuing: visible.filter((r) => r.continuing === 1).map((r) => present(r, feedback)),
-        hidden: hidden.map((r) => ({ key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: r.status === 'hidden' ? (r.reason ?? 'hidden') : `fewer than ${floor} shops (shown on the app tab)` })),
+        hidden: hidden.map((r) => ({ key: r.key, app: r.app_key, title: r.title, tag: (JSON.parse(r.data_json) as InsightData).tag, shops: r.shops, reason: r.status === 'hidden' ? (r.reason ?? 'hidden') : muted(r) ? `you marked it not useful ${past.get(r.key)!.no} times` : `fewer than ${floor} shops (shown on the app tab)` })),
         feedbackReasons: FEEDBACK_REASONS,
         events: db.prepare('SELECT date, COALESCE(end_date, date) AS endDate, label FROM events WHERE date <= ? AND COALESCE(end_date, date) >= ? ORDER BY date').all(shiftWeek(week, 1), week),
       };

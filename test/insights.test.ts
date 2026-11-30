@@ -4,7 +4,10 @@ import { parseArticleUrl } from '../src/insights/articles.js';
 import { ACTIONS, buildBrief, buildInsights, eventsFor, runInsights, seedEvents } from '../src/insights/build.js';
 import { binomialUpperTail, type Conv, DEFAULT_INSIGHT_PARAMS, detect, findRepeats, impactOf, shiftWeek, windows } from '../src/insights/detect.js';
 import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/topics/themes.js';
-import { checkSentences, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
+import { checkBullets, checkSentences, enrichBriefs, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
+import { buildApp } from '../src/server/app.js';
+import { insightsRoutes } from '../src/server/insights-routes.js';
+import { lists } from './fixtures.js';
 import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
 
 const p = DEFAULT_INSIGHT_PARAMS;
@@ -204,5 +207,40 @@ describe('model-written insight text', () => {
     const d = JSON.parse(row.data_json) as { written: { asking: string }; gap: { text: string; status: string } };
     expect(d.written.asking).toBe('Checkout fails at the payment step.');
     expect(d.gap).toMatchObject({ status: 'none', text: 'No help article is close to this. An article should cover the payment step.' });
+  });
+
+  it('keeps brief bullets only when every number comes from the facts, and falls back otherwise', async () => {
+    const source = 'Facts:\n- 1,204 merchant requests from 160 shops, 21% below the 8-week average of 262.5.';
+    expect(checkBullets(['Volume fell 21% to 1204 requests.', 'About 300 shops wrote in.', 'Review the export article.'], source)).toEqual({ bullets: ['Volume fell 21% to 1204 requests.', 'Review the export article.'], dropped: 1 });
+    const db = seedDemo();
+    seedDemoTopics(db);
+    runInsights({ db, week: DEMO_WEEK, params: p, model: 'none', now: DEMO_NOW });
+    const bad = await enrichBriefs(db, DEMO_WEEK, { model: 'm', write: async () => ['There were 99999 requests.', 'Fine.', 'Also fine.'] }, DEMO_NOW);
+    expect(bad).toMatchObject({ written: 0, bulletsDropped: bad.kept });
+    const good = await enrichBriefs(db, DEMO_WEEK, { model: 'm', write: async () => ['Checkout errors are rising.', 'Send engineering a reproduction.', 'Volume is above usual.'] }, DEMO_NOW);
+    expect(good.written).toBeGreaterThan(0);
+    const brief = JSON.parse((db.prepare("SELECT data_json FROM briefs WHERE week = ? AND app_key = 'all'").get(DEMO_WEEK) as { data_json: string }).data_json) as { written: string[]; bullets: string[] };
+    expect(brief.written).toEqual(['Checkout errors are rising.', 'Send engineering a reproduction.', 'Volume is above usual.']);
+    expect(brief.bullets.length).toBeGreaterThan(0);
+  });
+});
+
+describe('feedback', () => {
+  it('lowers and then hides an insight that keeps being marked not useful', async () => {
+    const db = seedDemo();
+    seedDemoTopics(db);
+    runInsights({ db, week: DEMO_WEEK, params: p, model: 'none', now: DEMO_NOW });
+    const app = buildApp({ db, intercomAppId: 'x', minDenominator: 20, lists, now: () => DEMO_NOW }, [insightsRoutes(p)]);
+    const feed = async () => (await app.inject({ url: `/api/insights?week=${DEMO_WEEK}&app=kiwi` })).json() as { insights: Array<{ key: string; title: string }>; hidden: Array<{ key: string; reason: string }> };
+    const before = await feed();
+    const top = before.insights[0]!;
+    const mark = db.prepare('INSERT INTO insight_feedback (week, key, useful, reason, created_at) VALUES (?, ?, 0, NULL, 0)');
+    mark.run(shiftWeek(DEMO_WEEK, -1), top.key);
+    expect((await feed()).insights.map((i) => i.key)).toContain(top.key);
+    mark.run(shiftWeek(DEMO_WEEK, -2), top.key);
+    const after = await feed();
+    expect(after.insights.map((i) => i.key)).not.toContain(top.key);
+    expect(after.hidden.find((x) => x.key === top.key)!.reason).toBe('you marked it not useful 2 times');
+    await app.close();
   });
 });

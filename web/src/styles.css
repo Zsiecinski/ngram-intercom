@@ -288,3 +288,24 @@ figure.trend figcaption { margin-bottom: 2px; }
   .tile-value { font-size: 19px; }
   .tile-label, .tile-sub { font-size: 12px; }
 }
+
+/* ---- chart page on a phone ---- */
+@media (max-width: 640px) {
+  #chart { height: 320px; }
+  .querybox { flex-wrap: wrap; }
+  .querybox input { flex: 1 1 100%; min-width: 0; }
+  .querybox .btn { flex: 1; padding: 9px 12px; }
+  .hint { font-size: 12.5px; line-height: 1.6; }
+  .bar { gap: 8px 10px; }
+  .bar .seg { flex: 1 1 100%; }
+  .bar .seg button { flex: 1; padding: 8px 6px; }
+  .bar label.field { flex: 1 1 40%; }
+  .bar label.field input { width: 100%; }
+  .bar select, .bar .menu, .bar .menu > .btn { flex: 1 1 100%; width: 100%; text-align: left; }
+  .menu .pop { left: 0; right: 0; min-width: 0; }
+  .chartcard { padding: 4px; }
+  .rowform > * { flex: 1 1 100%; }
+  .stat dl { font-size: 13px; }
+  details.tool .list-row { flex-wrap: wrap; }
+  .side .matches { max-height: none; }
+}

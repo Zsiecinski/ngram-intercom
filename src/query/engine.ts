@@ -167,6 +167,14 @@ function countByBucket(db: Db, f: Filters, app: string | null, expr: TermExpr | 
   return new Map(rows.map((r) => [r.b, r.n]));
 }
 
+/** Apps with at least one match, found in one query, so a split chart skips the rest. */
+function appsWithMatches(db: Db, f: Filters, expr: TermExpr): Set<string> {
+  const base = baseWhere(f, null);
+  const match = matchWhere(expr, f.stem);
+  const rows = db.prepare(`SELECT c.app_key AS a FROM conversations c WHERE ${base.sql}${match.sql} GROUP BY c.app_key`).all(...base.params, ...match.params) as Array<{ a: string }>;
+  return new Set(rows.map((r) => r.a));
+}
+
 function countTotal(db: Db, f: Filters, app: string | null, expr: TermExpr | null): number {
   const base = baseWhere(f, app);
   const match = expr ? matchWhere(expr, f.stem) : { sql: '', params: [] };
@@ -251,10 +259,14 @@ function buildSeries(db: Db, s: Series, app: string | null, opts: SeriesOptions,
   const isCount = opts.metric === 'count' && s.kind !== 'ratio';
   const rawValues = pairs.map((p) => (isCount ? p.n : p.N > 0 ? p.n / p.N : null));
   const values = opts.smooth > 0 ? smooth(pairs, opts.smooth, isCount ? 'mean' : 'pooled') : rawValues;
-  const total = {
-    n: countTotal(db, opts, seriesApp, first),
-    N: s.kind === 'ratio' ? countTotal(db, opts, app ?? s.den.app, s.den) : countTotal(db, opts, seriesApp, null),
-  };
+  // Conversations add up across buckets, so the totals need no extra queries. Distinct shops do not.
+  const sum = (c: Counts) => [...c.values()].reduce((a, b) => a + b, 0);
+  const total = opts.countBy === 'conversations'
+    ? { n: sum(numerators), N: sum(denom) }
+    : {
+        n: countTotal(db, opts, seriesApp, first),
+        N: s.kind === 'ratio' ? countTotal(db, opts, app ?? s.den.app, s.den) : countTotal(db, opts, seriesApp, null),
+      };
   const appLabel = app ? ` [${app}]` : '';
   return {
     key: `${s.label}${appLabel}`,
@@ -276,7 +288,8 @@ export function runSeries(db: Db, query: ParsedQuery, opts: SeriesOptions, appKe
   for (const s of query.series) {
     const own = s.kind === 'ratio' ? s.num.app : s.expr.app;
     if (opts.splitByApp && !own) {
-      const apps = opts.apps.length ? opts.apps : appKeys;
+      const hit = opts.apps.length ? null : appsWithMatches(db, opts, s.kind === 'ratio' ? s.num : s.expr);
+      const apps = opts.apps.length ? opts.apps : appKeys.filter((k) => hit!.has(k));
       for (const app of apps) {
         const result = buildSeries(db, s, app, opts, buckets, denominators, baselines);
         if (result.total.n > 0 || opts.apps.length) series.push(result);

@@ -377,6 +377,8 @@ export interface Brief {
   conversations: number;
   shops: number;
   bullets: string[];
+  /** Model-written bullets, present in redacted_text mode when they pass the number check. */
+  written?: string[];
   perApp: Array<{ app: string; name: string; conversations: number; change: number | null; top: string | null }>;
 }
 
