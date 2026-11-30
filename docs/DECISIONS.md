@@ -247,3 +247,42 @@ reading message text.
 - **Derived tables were dropped and recreated** by migration 5 (`weekly_totals`, `ngram_weekly`,
   `movers`). They are rebuilt from `conversations` and `messages`. The old feed for Nov 23 was
   copied to `movers_before` first, for the before and after comparison.
+
+## Feed rebuild, phase 4: topics (2026-11-30)
+
+Zach answered "do what you think is best" to the three open questions, so:
+
+- **INSIGHT_MODE is `phrases_only`.** Only phrase strings and aggregate numbers go to the Claude
+  API. Set explicitly in `/etc/ngram-intercom/ngram.env`. Switching to `redacted_text` stays his call.
+- **Embedding model: `Xenova/multilingual-e5-small`, 8 bit, run locally** with transformers.js.
+  Measured on the VPS (2 vCPU, 8 GB): 27.5 requests per second, about 12.5 minutes for the whole
+  corpus, 1.3 to 1.8 GB of memory at peak. The nightly job only embeds new requests (seconds).
+  The model is downloaded once to `/var/lib/ngram-intercom/models`. No text leaves the server.
+- **New app rules and both exclusions were applied** (`config/apps.json`): kiwi_variants,
+  kiwi_returns, ultimate_upsell, flash, free_gift; internal tester and Intercom preview hosts excluded.
+- **One vector per conversation, not per message.** The first four merchant messages, with
+  greetings and sign-offs removed, are joined and embedded. A request is usually spread over the
+  first few messages, and per-message vectors made "ok" and "thanks" into topics.
+- **Vectors are centered per language.** The small model puts every German request near every
+  other German request. Subtracting the mean of the request's own language (40 requests minimum,
+  otherwise the overall mean) lets requests group by subject across languages.
+- **Clustering**: spherical k-means per app, k = 1.3 * sqrt(n) clamped to 4..160, centroids merged
+  at cosine 0.8, a request joins a topic only at similarity 0.3 or more. Topic ids are stable: the
+  centroid is fixed at fit time, new requests are assigned nightly, and leftovers are clustered
+  into new topics when enough of them agree.
+- **Merge threshold stays at 0.8.** Measured the nearest-neighbour similarity between topics
+  (median 0.65 for Kiwi). Merging at 0.75 removes only 6 of 141 Kiwi topics; merging at 0.70
+  chains 15 unrelated topics into one. So near-duplicates ("not showing" has 13 variants, most
+  below 0.7 to each other) are not merged in storage. Instead the insight step will fold related
+  topics under one card when their centroids are at 0.7 or more and they move together.
+- **Topic names come from Claude, from phrases only**: the top TF-IDF phrases and counts per
+  topic (72,865 characters for 348 topics in one run), never message text. Topics the model
+  cannot name from phrases are titled "Unclear: ..." (57 of 368) and will not lead an insight.
+- **Content-free button echoes are removed** ("Proceed", "This was helpful"): a whole short
+  message seen in 30 or more conversations with no subject word. 13,707 messages dropped.
+  Contact-form footers (IP, user agent lines) and mail header blocks without a From line are
+  stripped too. All three had formed their own topics.
+- **Result**: 368 topics, 18,786 of 19,256 merchant requests assigned (97.6%), median cohesion
+  0.54. Some topics are filler by nature (requests for a human, acknowledgement replies, guest
+  post pitches, marketing outreach). They are kept as topics so they stay countable, and will be
+  flagged as noise in phase 5 so they cannot become insights.

@@ -221,3 +221,12 @@ checked. The PII scan is still zero.
 What is still weak, and why phases 4 to 6 are needed: the surviving rows are mostly single words
 ("longer", "gift", "badge", "four", "builder"). A word is not an insight. Grouping messages by
 meaning, then describing each group, is the next step.
+
+## 9. Topics (phase 4)
+
+Requests are now grouped by meaning with a local embedding model. 368 topics cover 18,786 of
+19,256 merchant requests (97.6%). Topics mix languages after per-language centering, so a German
+and an English question about the same thing land together. 57 topics could not be named from
+their phrases alone and are marked "Unclear". A handful are filler (asking for a human,
+acknowledgements, outreach pitches) and will be kept out of insights. The review page at `/review`
+shows 15 topics with 5 redacted snippets each. Parameters and measurements are in DECISIONS.md.
