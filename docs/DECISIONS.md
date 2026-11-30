@@ -363,3 +363,27 @@ is now set on the VPS.
   excerpts in total. Results are cached by the exact payload, so re-scoring the same week sends
   nothing. Older weeks keep template text unless `insights --write-all` is used.
 - **Model:** `claude-opus-5-5` (config/classifier.json), structured output.
+
+## Follow-ups after the insight feed (2026-11-30)
+
+- **Feedback changes ranking.** Each "not useful" on the same theme in the 8 weeks before halves
+  its rank. Two or more hide it, with the reason shown under "Hidden as noise". A "useful" lifts
+  it by a quarter. Feedback on the current week does not reorder the page under your finger.
+- **The brief is written by Claude** in redacted_text mode, from the template bullets plus each
+  insight's summary and next step. A bullet is dropped if it contains a number that is not in
+  those facts. With fewer than 3 surviving bullets the template brief is kept.
+- **Leftover requests.** A request that fits no topic's radius joins its nearest topic at 0.20
+  similarity once it is 14 days old (younger ones stay free so they can form a new topic). This
+  placed 340 of 470. The 130 left have no usable text, belong to apps too small for topics, or
+  are unlike everything else.
+- **Search by meaning goes through topics.** Measured with 60 topic titles as queries: a direct
+  cut-off at 0.40 found 19% of the topic's requests at 49% precision. Now a request matches when
+  it is in a topic whose centre is at least 0.50 similar to the query (and within 0.10 of the
+  best topic for that app), or is itself at least 0.50 similar.
+- **Charts split by app** first ask which apps have any match, then build lines only for those,
+  and take conversation totals from the bucket counts instead of extra queries.
+- **Restore test.** The latest backup was copied to a scratch folder and opened with the current
+  code: integrity ok, migrated to the current schema, 24,774 conversations and 136,996 messages
+  (same as live), full-text search working.
+- **Backtest scoring** stays with Zach: whether an insight is "real" is his call. The feedback
+  buttons on the cards now collect the same judgement week by week.

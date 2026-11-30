@@ -87,6 +87,7 @@ arrive as `unknown` on 2.18: log and skip.
 
 - `src/topics/` (embeddings, topics, themes, noise flags), `src/insights/` (detectors, help article check, insight text, brief).
 - Thresholds: `config/insights.json`. Help center to app mapping lives there too.
+- Restore test: copy the newest file from `/var/backups/ngram-intercom` to a scratch folder and open it with `openDb`; compare counts with live.
 - After changing topic naming or noise rules: `topics --reflag` (and `--rename` to rename everything), then `insights --weeks=9`.
 - Topic and theme titles are the only model-written text. Phrase-based titles (no model) never lead an insight.
 
