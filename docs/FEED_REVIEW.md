@@ -1,0 +1,122 @@
+# Feed review (2026-11-30)
+
+The "What's moving" feed for Nov 23 to Nov 29 was not useful: most Rising and New rows came from
+promotional newsletters in the support inbox, the rest were fragments, near-duplicates or German
+filler. This is the diagnosis, with numbers, before anything is changed. Everything here was measured
+from counts, signals and phrase strings. No message text was read off the server.
+
+## 1. How much of the inbox is not a merchant writing to us
+
+Detected with the conversation kind detector (`src/ingest/kind.ts`), run locally over the stored
+12 months. It is a score, not a keyword:
+
+| Signal (email only) | Points |
+|---|---|
+| Footer language: unsubscribe, manage preferences, view in browser, no longer wish to receive, "you are receiving this", legal footer | +2 each, max 4 |
+| Promotional language: percent off, sitewide, sale ends, shop now, seasonal sale, discount code, free shipping, limited time | +1 each, max 3 |
+| 4 or more links in the opening message (10 or more) | +1 (+2) |
+| Opening message of 1,500 characters or more (4,000 or more) | +1 (+2) |
+| Same opening body from 2 or 3 other contacts (4 or more) | +3 (+5) |
+| Nobody replied (no admin, no Fin answer) | +1 |
+| A teammate handled it | never bulk |
+| 3 or more merchant messages | -2 |
+| A later message asks us something | -3 |
+| Opening message under 300 characters | -2 |
+| The opening asks us something ("how do I", "my store", "can you") | -1 |
+
+Bulk email needs a score of 5 or more plus hard evidence (a footer phrase, two promotional phrases,
+or a shared body). Chat is never bulk. A merchant asking how to unsubscribe scores about 0.
+
+Result for the 22,681 conversations with merchant text: **807 bulk email**, 13 system
+notifications, 21,861 merchant requests. 801 of the 807 were never answered by anyone, 216 distinct
+senders, and only 294 have a known shop.
+
+Last 12 complete weeks:
+
+| Week of | With text | Merchant requests | Bulk email | Notifications | Bulk share |
+|---|---|---|---|---|---|
+| Sep 7 | 393 | 380 | 13 | 0 | 3% |
+| Sep 14 | 381 | 371 | 10 | 0 | 3% |
+| Sep 21 | 371 | 361 | 10 | 0 | 3% |
+| Sep 28 | 423 | 410 | 12 | 1 | 3% |
+| Oct 5 | 392 | 384 | 8 | 0 | 2% |
+| Oct 12 | 373 | 360 | 11 | 2 | 3% |
+| Oct 19 | 367 | 356 | 11 | 0 | 3% |
+| Oct 26 | 301 | 290 | 11 | 0 | 4% |
+| Nov 2 | 297 | 290 | 7 | 0 | 2% |
+| Nov 9 | 284 | 273 | 10 | 1 | 4% |
+| Nov 16 | 310 | 292 | 18 | 0 | 6% |
+| **Nov 23** | **300** | **256** | **44** | 0 | **15%** |
+
+So a normal week has about 10 bulk emails (3%), and Black Friday week had 44 (15%). Because the feed
+compares a week with its own past, a fourfold jump in newsletters is exactly what it surfaced. In
+that week 26 of the 28 conversations still containing "unsubscribe" are classified as bulk; the 2
+kept are merchants.
+
+**Auto-replies.** They are dropped message by message at ingest and never reach the index: 6,229
+messages during the backfill. An audit of 150 random email conversations found 21 of 248 merchant
+messages dropped (8.5%), 20 of them the opening message. A conversation whose only merchant message
+was an auto-reply is stored with no text and has never counted in any total. There are 1,126 such
+empty email conversations (3 to 15 a week recently), but the stored data cannot say which were
+auto-replies and which were admin-only threads, because that flag was not stored. They are `other`
+for now.
+
+**What the stored data cannot settle.** 742 emails scored 3 or 4 and were kept. Many carry
+promotional signals (156 "percent off", 95 "shop now") but lack a footer, and one reason is that
+an earlier pass already removed repeated footer lines from stored text as boilerplate. The detector
+now reads the message before that pass, but only for conversations ingested from now on.
+Recovering the evidence for the past needs a refetch of the 7,146 email conversations: about 7,200
+API calls, roughly 20 minutes at the configured rate. Chat conversations (16,648) need no refetch.
+
+## 2. Did the classifier ever run
+
+No. `ANTHROPIC_API_KEY` is present on the server, but the consent flag was never set and no label is
+stored (`phrase_state` has 0 labels). The brief required a confirmation before the first run, I asked
+for it at the end of the previous session, and every scoring run since used `--no-classify`. That is
+why no label tags appear. The request to use the classifier to name stories is taken as that
+confirmation, limited to phrase strings.
+
+## 3. Why Falling is empty
+
+For the week of Nov 23, All tab:
+
+| Step | Phrases left |
+|---|---|
+| Have stored history in the prior 12 weeks | 9,424 |
+| Enough history (20 or more conversations over 6 or more weeks) | 1,598 |
+| This week's count is at most half of expected | 671 |
+| Pass the smoothed lift rule (`(c + 2) / (expected + 2) <= 0.5`) | 420 |
+| Also pass `z <= -3` | 1 |
+| Also pass the content rule and the background rule | 0 |
+
+Two design errors. First, the z-score uses a normal approximation, and with about 300 conversations
+a week a share cannot fall far enough below its median to reach -3 standard errors: a phrase at 1%
+that drops to zero is only at z = -2. Second, the `+2` smoothing in the lift, which protects Rising
+from tiny counts, works against Falling: 1.7 expected and 0 seen is a lift of 0.54, just over the
+cut. An exact test fixes both: 62 phrases have a count at most half of expected with a Poisson
+lower-tail probability under 1%. Falling will use that test.
+
+## 4. Why overlapping phrases were not collapsed
+
+The collapse only handles one case: a shorter phrase that is a contiguous part of a longer one
+("friday" inside "black friday"). It removed 21 such rows. It does nothing for different phrases that
+come from the same conversations. Clustering the 40 Rising rows by the conversations behind them
+(a row joins a cluster when 60% of its conversations are in the cluster leader's) gives **16
+clusters**, the largest holding 12 rows from the same 13 conversations. "black friday", "sitewide",
+"40 off", "no code", "code needed", "midnight" and "unsubscribe" are one newsletter story, shown as
+seven rows.
+
+Fragments ("are receiving", "read the", "to 40") survive because the only stopword rule is "drop a
+phrase made entirely of stopwords". A phrase that merely starts or ends with one is kept.
+German words ("diese", "bitte", "werden") rank because the stopword and filler lists are English
+only and the feed mixes languages.
+
+## 5. What changes
+
+1. Conversation kind: only `merchant_request` counts in totals, phrase counts, the feed and outcome
+   stats. Other kinds stay searchable behind a toggle.
+2. English-only feed by default, with per-language lists and a language selector.
+3. Stories: cluster phrases by shared conversations, prefer 2 and 3 word phrases, drop
+   stopword-edged fragments, name each story with the classifier.
+4. Falling uses an exact test.
+5. Rank by impact (shops, size of change, escalation above baseline), not only unusualness.
