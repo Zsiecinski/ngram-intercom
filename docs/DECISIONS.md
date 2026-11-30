@@ -205,3 +205,45 @@ reading message text.
   which is the shape of an auto-responder answering outbound mail, not of a false positive.
 - **Known gap**: split by app computes every app line separately (about 1.1 s uncached for 3 series
   across 9 apps, 5 ms cached). The plain 3 series query is 180 ms at p95.
+
+## Feed rebuild, phases 2 and 3 (2026-11-30)
+
+- **Conversation kind** (`merchant_request`, `bulk_email`, `auto_reply`, `notification`, `other`)
+  is decided by a score from combined signals, never one keyword. The signal table is in
+  `docs/FEED_REVIEW.md`. A teammate reply always keeps a conversation as a merchant request.
+- **The detector reads the message before boilerplate removal** and stores only its features
+  (`kind_features`: which footer and promotional patterns matched, link count, length, flags). The
+  kind can then be recomputed later without the text, for example when more senders of the same
+  body arrive. The text itself is never kept in that form.
+- **Body fingerprint** = the first 400 normalised characters of the opening message. The same
+  fingerprint from 2 or more other contacts is strong evidence of a template; from 4 or more it is
+  decisive on its own.
+- **Only `merchant_request` counts** in weekly totals, phrase counts, the feed and outcome stats
+  (`CORPUS`). The chart has an "Include non-merchant email" toggle, off by default (`all=1`).
+- **Email was refetched once** (7,146 conversations, about 7,200 calls) because footer lines had
+  already been stripped from stored text and the auto-reply flag was never stored. Chat needed no
+  refetch.
+- **Conversation language stays Intercom's `Language` attribute first**, then local detection. The
+  new brief asked for the majority of per-message detection, but on this data the local detector
+  mislabels short messages and agrees with Intercom on 90% of longer ones, so Intercom's value is the
+  better conversation label. Per-message language is stored (`messages.lang`); messages of 40
+  characters or fewer inherit the conversation language. A hand-check sample is on `/review`.
+- **Everything in the feed is per language.** `weekly_totals` and `ngram_weekly` carry a `lang`
+  column; a phrase is only ever compared with conversations in the same language. The feed is
+  English by default and every other language with enough history has its own feed.
+- **Function words are learned**: a token in more than 10% of a language's conversations over the
+  trailing 12 weeks (`functionWordShare`). The shipped lists are a supplement. Because shipped
+  stopwords are never counted as single-word phrases, learning adds what the lists lack, which is
+  exactly the case for German and Dutch.
+- **Fragment rule**: a phrase that starts or ends with a function word, a stopword or a bare number
+  is not a candidate ("are receiving", "to 40", "the size chart"). The clean form is counted
+  separately, so nothing is lost. Hidden reason `fragment`.
+- **A language needs 30 conversations in an app over 12 weeks** (`langMinHistory`) before anything
+  in it can rank. The tab says so instead of showing an empty list.
+- **Falling uses an exact Poisson lower tail** (`fallPMax` 0.01, with the count at most half of
+  expected). The z-score version could not fire at this volume (see FEED_REVIEW section 3).
+- **The baseline prior is capped at 5% of the real volume.** The fixed 250 pseudo-conversations
+  suited English (about 4,500 per 12 weeks) but swamped German (72), making every word look new.
+- **Derived tables were dropped and recreated** by migration 5 (`weekly_totals`, `ngram_weekly`,
+  `movers`). They are rebuilt from `conversations` and `messages`. The old feed for Nov 23 was
+  copied to `movers_before` first, for the before and after comparison.
