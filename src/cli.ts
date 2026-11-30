@@ -254,6 +254,42 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'topics') {
+    // Embeds new requests locally, places them into topics (or fits topics on the first run),
+    // refreshes top phrases, and names topics. --refit rebuilds every topic from scratch.
+    const config = loadConfig(process.env, { requireSecrets: false });
+    const { createLocalEmbedder } = await import('./topics/embed.js');
+    const { assignAndDiscover, computeTopicPhrases, embedPending, fitTopics, topicCoverage } = await import('./topics/store.js');
+    const { claudeNameTopics, nameTopics } = await import('./topics/name.js');
+    const { loadClassifierConfig } = await import('./movers/classify.js');
+    const { syncAppsToDb } = await import('./ingest/apps.js');
+    const db = openDb(dbPath(config.dataDir));
+    const apps = loadAppsConfig('config/apps.json');
+    syncAppsToDb(db, apps);
+    const logger = createLogger(config.logLevel);
+    const now = Math.floor(Date.now() / 1000);
+    const t0 = Date.now();
+    const embedder = await createLocalEmbedder(config.dataDir);
+    const stop = stopSignal();
+    const embedded = await embedPending(db, embedder, { shouldStop: stop, onProgress: (done, total) => { if (done % 2000 < 16) logger.info({ done, total }, 'embedding'); } });
+    const tEmbed = Date.now();
+    const have = (db.prepare('SELECT COUNT(*) AS n FROM topics').get() as { n: number }).n;
+    const fit = opts.refit === 'true' || have === 0 ? fitTopics(db, embedder.model, now) : null;
+    const placed = assignAndDiscover(db, embedder.model, now);
+    const phrases = computeTopicPhrases(db, wordListsByLanguage('config'));
+    const naming = await nameTopics(db, new Map(apps.apps.map((a) => [a.key, a.name])), {
+      name: config.anthropicApiKey && opts['no-name'] !== 'true' ? claudeNameTopics : undefined,
+      skipped: !config.anthropicApiKey ? 'ANTHROPIC_API_KEY is not set' : opts['no-name'] === 'true' ? 'turned off for this run' : null,
+      model: loadClassifierConfig().model, rename: opts.rename === 'true', logger,
+    }, now);
+    console.log(JSON.stringify({
+      insightMode: config.insightMode, model: embedder.model, embedded, fit, placed, phrases, naming, coverage: topicCoverage(db),
+      seconds: { embed: Math.round((tEmbed - t0) / 1000), total: Math.round((Date.now() - t0) / 1000) }, rssMb: Math.round(process.memoryUsage().rss / 1048576),
+    }, null, 2));
+    db.close();
+    return 0;
+  }
+
   if (name === 'reclassify') {
     const config = loadConfig(process.env, { requireSecrets: false });
     const { reclassifyKinds } = await import('./ingest/aggregate.js');
@@ -284,6 +320,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'movers'.padEnd(18)} score the feed (--week=YYYY-MM-DD --no-classify --confirm-classifier --rebuild-ngrams)`);
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
+    console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics, name them (--refit --no-name --rename)`);
     for (const [key, c] of Object.entries(planned)) console.error(`  ${key.padEnd(18)} ${c.summary}`);
     return 2;
   }

@@ -25,7 +25,8 @@
     "build:web": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "test:ui": "tsx test/ui/smoke.ts",
-    "verify": "tsx src/cli.ts verify"
+    "verify": "tsx src/cli.ts verify",
+    "topics": "tsx src/cli.ts topics"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

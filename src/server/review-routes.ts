@@ -40,6 +40,30 @@ export const reviewRoutes: RouteModule = (app, ctx) => {
     };
   };
 
+  /** 15 topics with example requests, for judging whether the grouping is coherent. */
+  app.get('/api/review/topics', async () => {
+    const cols = 'id, app_key AS app, size, cohesion, title, label, title_source AS titleSource, phrases_json AS phrases, first_week AS firstWeek, last_week AS lastWeek';
+    const big = db.prepare(`SELECT ${cols} FROM topics ORDER BY size DESC LIMIT 5`).all() as Array<Record<string, unknown>>;
+    const random = db.prepare(`SELECT ${cols} FROM topics WHERE size >= 8 AND id NOT IN (SELECT id FROM topics ORDER BY size DESC LIMIT 5) ORDER BY random() LIMIT 10`).all() as Array<Record<string, unknown>>;
+    const closest = db.prepare("SELECT id FROM conversations WHERE topic_id = ? AND deleted = 0 AND kind = 'merchant_request' ORDER BY topic_sim DESC LIMIT 2");
+    const others = db.prepare("SELECT id FROM conversations WHERE topic_id = ? AND deleted = 0 AND kind = 'merchant_request' AND id NOT IN (SELECT id FROM conversations WHERE topic_id = ? ORDER BY topic_sim DESC LIMIT 2) ORDER BY random() LIMIT 3");
+    const conv = db.prepare("SELECT id, day, COALESCE(language, 'und') AS lang, topic_sim AS sim FROM conversations WHERE id = ?");
+    const topics = [...big, ...random].map((t) => {
+      const ids = [...(closest.all(t.id) as Array<{ id: string }>), ...(others.all(t.id, t.id) as Array<{ id: string }>)].map((r) => r.id);
+      return {
+        ...t,
+        phrases: JSON.parse(String(t.phrases)) as unknown,
+        examples: ids.map((id, i) => {
+          const c = conv.get(id) as { id: string; day: string; lang: string; sim: number };
+          const text = (firstText.get(id) as { text: string } | undefined)?.text ?? '';
+          return { date: c.day, lang: c.lang, closeness: Number((c.sim ?? 0).toFixed(2)), picked: i < 2 ? 'closest to the centre' : 'random member', snippet: text.replace(/\s*\n\s*/g, ' / ').slice(0, 300), intercomUrl: ctx.intercomUrl(id) };
+        }),
+      };
+    });
+    const coverage = db.prepare(`SELECT COUNT(*) AS conversations, SUM(topic_id IS NOT NULL) AS withTopic FROM conversations WHERE ${live} AND kind = 'merchant_request' AND merchant_msg_count > 0`).get();
+    return { coverage, topicCount: (db.prepare('SELECT COUNT(*) AS n FROM topics').get() as { n: number }).n, topics };
+  });
+
   app.get('/api/review/kinds', async (req: FastifyRequest<{ Querystring: { n?: string } }>) => {
     const n = Math.min(60, Math.max(5, Number(req.query.n ?? 20) || 20));
     const sample = (where: string, order = 'random()') => (db.prepare(`SELECT ${cols} FROM conversations WHERE ${live} AND merchant_msg_count > 0 AND ${where} ORDER BY ${order} LIMIT ?`).all(n) as Row[]).map(present);

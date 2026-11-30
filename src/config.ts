@@ -18,6 +18,8 @@ export interface Config {
   boilerplateLongMinConvs: number;
   backgroundMaxShare: number;
   minDenominator: number;
+  /** What may be sent to the Claude API: phrase strings only, or also capped redacted excerpts. */
+  insightMode: 'phrases_only' | 'redacted_text';
 }
 
 type Env = Record<string, string | undefined>;
@@ -44,6 +46,12 @@ function region(env: Env): IntercomRegion {
   const raw = (env.INTERCOM_REGION ?? 'us').trim().toLowerCase();
   if (raw === 'us' || raw === 'eu' || raw === 'au') return raw;
   throw new ConfigError('INTERCOM_REGION must be one of us, eu, au');
+}
+
+function insightMode(env: Env): 'phrases_only' | 'redacted_text' {
+  const raw = (env.INSIGHT_MODE ?? 'phrases_only').trim().toLowerCase();
+  if (raw === 'phrases_only' || raw === 'redacted_text') return raw;
+  throw new ConfigError('INSIGHT_MODE must be phrases_only or redacted_text');
 }
 
 /**
@@ -74,5 +82,6 @@ export function loadConfig(env: Env = process.env, opts: { requireSecrets?: bool
     boilerplateLongMinConvs: num(env, 'BOILERPLATE_LONG_MIN_CONVS', 5, 2, 100000),
     backgroundMaxShare: num(env, 'BACKGROUND_MAX_SHARE', 0.05, 0.001, 1),
     minDenominator: num(env, 'MIN_DENOMINATOR', 20, 1, 100000),
+    insightMode: insightMode(env),
   };
 }

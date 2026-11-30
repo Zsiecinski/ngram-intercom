@@ -15,6 +15,16 @@ interface Sample {
   intercomUrl: string;
 }
 
+interface TopicReview {
+  coverage: { conversations: number; withTopic: number };
+  topicCount: number;
+  topics: Array<{
+    id: number; app: string; size: number; cohesion: number | null; title: string | null; label: string | null; titleSource: string | null; firstWeek: string | null; lastWeek: string | null;
+    phrases: Array<{ phrase: string; share: number }>;
+    examples: Array<{ date: string; lang: string; closeness: number; picked: string; snippet: string; intercomUrl: string }>;
+  }>;
+}
+
 interface Review {
   counts: Array<{ kind: string; n: number }>;
   weeks: Array<{ week: string; merchant_request: number; bulk_email: number; notification: number }>;
@@ -72,6 +82,23 @@ export async function renderReview(shell: Shell): Promise<void> {
     card.append(table);
     return card;
   };
+  // ---- topics: is the grouping coherent? ----
+  const topicsRes = (await (await fetch('/api/review/topics')).json()) as TopicReview;
+  if (topicsRes.topicCount > 0) {
+    const card = h('section', { class: 'section', 'data-review': 'topics' }, h('header', {}, h('h2', {}, 'Topics: do these groups mean one thing?'), h('span', { class: 'count' }, `${topicsRes.topics.length} of ${num(topicsRes.topicCount)}`), h('span', { class: 'muted small' }, `${num(topicsRes.coverage.withTopic)} of ${num(topicsRes.coverage.conversations)} merchant requests have a topic. The 5 largest, then 10 at random. Each shows the 2 requests closest to the centre and 3 random members.`)));
+    for (const t of topicsRes.topics) {
+      const box = h('div', { style: 'padding:12px 14px;border-top:1px solid #ece6da' },
+        h('div', {}, h('b', {}, t.title ?? '(no title)'), t.label ? h('span', { class: `tag ${t.label}` }, t.label) : null, h('span', { class: 'muted small', style: 'margin-left:8px' }, `${appName(t.app)} · ${num(t.size)} requests · ${t.firstWeek ?? ''} to ${t.lastWeek ?? ''} · tightness ${(t.cohesion ?? 0).toFixed(2)}${t.titleSource === 'phrases' ? ' · title from phrases' : ''}`)),
+        h('div', { class: 'muted small', style: 'margin:3px 0 6px' }, t.phrases.map((p) => `${p.phrase} ${Math.round(p.share * 100)}%`).join(' · ')),
+      );
+      for (const e of t.examples) {
+        box.append(h('div', { class: 'match', style: 'padding:5px 0' }, h('div', { class: 'meta' }, h('span', {}, e.date), h('span', {}, LANGUAGE_NAMES[e.lang] ?? e.lang), h('span', {}, e.picked), h('span', {}, `closeness ${e.closeness}`), h('a', { href: e.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom')), h('div', { class: 'snippet' }, e.snippet)));
+      }
+      card.append(box);
+    }
+    body.append(card);
+  }
+
   const section = (title: string, blurb: string, rows: Sample[]) => {
     const card = h('section', { class: 'section', 'data-review': title }, h('header', {}, h('h2', {}, title), h('span', { class: 'count' }, String(rows.length)), h('span', { class: 'muted small' }, blurb)));
     if (rows.length === 0) card.append(h('div', { class: 'empty' }, 'None.'));

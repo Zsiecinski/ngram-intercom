@@ -308,6 +308,36 @@ const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   CREATE INDEX movers_list ON movers (week, app_key, lang, list, rank);
   `,
+  // 6: local embeddings and topics (groups of requests that mean the same thing)
+  `
+  CREATE TABLE embeddings (
+    conversation_id TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    vec BLOB NOT NULL
+  );
+  CREATE TABLE topics (
+    id INTEGER PRIMARY KEY,
+    app_key TEXT NOT NULL,
+    centroid BLOB NOT NULL,
+    radius REAL NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    cohesion REAL,
+    first_week TEXT,
+    last_week TEXT,
+    title TEXT,
+    label TEXT,
+    title_source TEXT,
+    phrases_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX topics_app ON topics (app_key);
+  ALTER TABLE conversations ADD COLUMN topic_id INTEGER;
+  ALTER TABLE conversations ADD COLUMN topic_sim REAL;
+  CREATE INDEX conversations_topic ON conversations (topic_id, week);
+  `,
 ];
 
 export function migrate(db: Db): void {
