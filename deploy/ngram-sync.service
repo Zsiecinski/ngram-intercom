@@ -16,6 +16,7 @@ Environment=HOME=/var/lib/ngram-intercom
 ExecStart=/usr/bin/node dist/cli.js sync:incremental --then-movers
 TimeoutStartSec=3h
 
+UMask=0027
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true

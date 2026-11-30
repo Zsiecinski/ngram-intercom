@@ -13,7 +13,8 @@ import { moversRoutes } from './movers-routes.js';
 import { reviewRoutes } from './review-routes.js';
 
 async function main(): Promise<void> {
-  // The server never calls Intercom, so it does not need the token. It does need the app id for links.
+  // The server reads nothing from Intercom. With a token it can do one thing there: save an
+  // unpublished draft article when the button is pressed. It needs the app id for links.
   const config = loadConfig(process.env, { requireSecrets: false });
   if (!config.intercomAppId) throw new Error('INTERCOM_APP_ID is not set');
   const db = openDb(dbPath(config.dataDir));

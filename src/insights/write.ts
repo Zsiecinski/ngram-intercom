@@ -84,8 +84,24 @@ Write:
 
 Rules: never mention a shop, store, person or brand by name. Never quote an excerpt. Never use em dashes. Plain English. No filler: no openers, no emphasis words, nothing that restates the facts. Keep each sentence under 30 words.`;
 
+/**
+ * Last pass over anything that leaves for the model. Stored text may keep a shop's address
+ * (a store, not a person) and the host of a link; neither is sent. Long digit runs (order,
+ * ticket and account numbers) are not sent either.
+ */
+export function forModel(text: string): string {
+  return text
+    .replace(/\[URL:[^\]]*\]/g, '[URL]')
+    .replace(/\b[a-z0-9][a-z0-9-]*\.myshopify\.com\b/gi, '[SHOP]')
+    .replace(/\d{7,}/g, '[NUMBER]');
+}
+
 /** The exact text sent for one insight. Exposed so tests and reviews can inspect it. */
 export function writePayload(input: WriteInput): string {
+  return forModel(rawWritePayload(input));
+}
+
+function rawWritePayload(input: WriteInput): string {
   const actions = Object.entries(ACTIONS).map(([key, text]) => `${key}: ${text}`).join('\n');
   const excerpts = input.excerpts.slice(0, MAX_EXCERPTS).map((e, i) => `[${i + 1}] (${e.lang}, ${e.outcome}) ${e.text.replace(/\s+/g, ' ').slice(0, MAX_EXCERPT_CHARS)}`).join('\n');
   const articles = input.articles.length
@@ -98,7 +114,7 @@ export function writePayload(input: WriteInput): string {
   return `App: ${input.app}\nWorking title: ${input.title}\nKind of change: ${input.tag}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nAllowed actions:\n${actions}\n\nExcerpts:\n${excerpts}\n\nResolutions (what Fin answered, then what an agent answered):\n${resolutions}${remarks}\n\nHelp articles:\n${articles}`;
 }
 
-const MARKER_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|URL:[^\]]*)\]/;
+const MARKER_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|SHOP|NUMBER|URL(?::[^\]]*)?)\]/;
 
 /**
  * Keeps only sentences that can stand: no digits (the numbers on a card come from the counts,
@@ -388,6 +404,10 @@ export interface AskInput {
 }
 
 export function askPayload(input: AskInput): string {
+  return forModel(rawAskPayload(input));
+}
+
+function rawAskPayload(input: AskInput): string {
   return `Question: ${input.question}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nExcerpts:\n${input.excerpts.slice(0, MAX_EXCERPTS).map((e, i) => `[${i}] (${e.app}, ${e.date}, ${e.lang}, ${e.outcome}) ${e.text.replace(/\s+/g, ' ').slice(0, MAX_EXCERPT_CHARS)}`).join('\n')}`;
 }
 

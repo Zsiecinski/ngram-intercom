@@ -193,6 +193,9 @@ describe('model-written insight text', () => {
     expect(finish({ ...raw, draft_body: `${raw.draft_body} Write to [EMAIL].` }, input, 'm')!.draft).toBeNull();
     expect(finish(raw, { ...input, resolutions: [] }, 'm')!.draft).toBeNull();
     expect(writePayload(input)).toContain('Agent said: Open the theme editor');
+    const leaky = writePayload({ ...input, excerpts: [{ lang: 'en', outcome: 'x', text: 'my shop is cool-store.myshopify.com see [URL:cool-store.myshopify.com] order 123456789' }] });
+    expect(leaky).toContain('my shop is [SHOP] see [URL] order [NUMBER]');
+    expect(leaky).not.toContain('cool-store');
   });
 
   it('writes once per insight, caches it, and replaces the article line with the verdict', async () => {
