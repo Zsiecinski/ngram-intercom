@@ -22,7 +22,7 @@ export interface ThemeParams {
   assignSim: number;
 }
 
-export const THEME_PARAMS: ThemeParams = { joinSim: 0.45, maxThemes: 24, assignSim: 0.4 };
+export const THEME_PARAMS: ThemeParams = { joinSim: 0.45, maxThemes: 40, assignSim: 0.4 };
 
 interface Item {
   id: number;
