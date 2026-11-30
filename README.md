@@ -43,8 +43,9 @@ Sunday, UTC) against the 12 weeks before it.
 
 - **Eligible** means at least 5 conversations from at least 3 different shops this week, with shops
   making up at least 40% of those conversations. One loud merchant cannot carry a phrase.
-- **Rising** needs a share at least 1.5 times its expected level and a z-score of 3 or more against
-  the phrase's own history. The spread used for z is the widest of three measures, so a phrase that
+- **Rising** needs a share at least 1.5 times its expected level, a z-score of 3 or more against
+  the phrase's own history, and a count that chance alone would produce less than once in 10,000
+  phrases. The spread used for z is the widest of three measures, so a phrase that
   is routinely up and down has to jump much further than a steady one.
 - **New** means at most 1 conversation in the prior 12 weeks, checked against the full text index.
 - **Falling** needs a real history (20 or more conversations over at least 6 weeks) and a drop to
@@ -89,7 +90,7 @@ on once with `npm run movers -- --confirm-classifier`. Turn it off again with
 | `"size chart"*` | Prefix on the last word of a phrase |
 | `NEAR(refund charge, 8)` | Both words within 8 words of each other |
 | `refund / cancel` | Ratio: conversations mentioning refund per conversation mentioning cancel. Needs a space on both sides of the slash |
-| `size chart:kiwi` | Limits that one series to an app (`kiwi`, `evey`, `preorder`, `adu`, `wholesale`, ...) |
+| `size chart:kiwi` | Limits that one series to an app (`kiwi`, `evey`, `preorder`, `adu`, `wholesale`, `flash`, ...) |
 | `"error: timeout"` | Quotes make a colon or comma plain text |
 
 Phrases match whole words in order, ignoring case, punctuation and accents. Turn on **Word forms** to

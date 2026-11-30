@@ -59,11 +59,27 @@ arrive as `unknown` on 2.18: log and skip.
 
 ## Deploy and restart
 
-Filled in during Phase 9 once the VPS conventions are inspected. Planned shape:
+- Deploy the committed HEAD: `NGRAM_DEPLOY_HOST=<ssh host> sh scripts/deploy.sh` (copies, `npm ci`,
+  build, installs units, restarts the web app). It never touches nginx.
+- `systemctl restart ngram-intercom`, `journalctl -u ngram-intercom -f`
+- Nightly: `ngram-sync.timer` (sync then movers), `ngram-backup.timer`. Run by hand with
+  `systemctl start ngram-sync.service`.
+- CLI on the VPS: `cd /opt/ngram-intercom && sudo -u ngram node --env-file=/etc/ngram-intercom/ngram.env dist/cli.js <command>`
+  Commands: check, sync:backfill, sync:incremental, remap, movers, backup, verify.
+- nginx site `ngram-kbpulse` shares the server with other sites: run `nginx -t` and compare every
+  site's status before and after any change. Reload, never restart.
 
-- `systemctl restart ngram-intercom` to restart the app
-- `journalctl -u ngram-intercom -f` for logs
-- Validate the reverse proxy config and show the diff before any reload: other services share it.
+## Learned the hard way
+
+- Never run `npm ci` or deploy while a backfill is running: it replaces `node_modules` under it.
+- Raw message text must not be printed over SSH. Inspect real data through counts, masked shapes
+  (`npm run verify`) and hashes only.
+- Intercom's `statistics.count_conversation_parts` is off by one. Page parts only at the 500 cap.
+- GitHub push protection rejects token-shaped test fixtures: build them from pieces at runtime.
+- A regex class with `s` crosses line breaks. Keep PII patterns on one line.
+- After changing redaction, boilerplate or word lists: `movers --reclean` or
+  `movers --rebuild-boilerplate` (both rebuild the weekly phrase counts).
+- Long shell heredocs with JS full of backslashes get mangled: use the edit tools.
 
 ## Docs
 

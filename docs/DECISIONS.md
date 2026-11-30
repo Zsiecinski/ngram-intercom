@@ -173,3 +173,35 @@ For a gram with `c` conversations this week out of `N`, and weekly history `c_w`
   because a short phrase list is not a plausible refusal case.
 - **Older weeks are computed on first view** and stored; the nightly job covers the last complete
   week.
+
+## Tuning on real data (2026-11-30)
+
+Found by running the checks on the full backfill. All judged from counts and shapes, not from
+reading message text.
+
+- **Conversations started from Intercom's own preview surface are excluded** (`source.url` on
+  `app.intercom.com` or `widget.intercom.io`). One contact had about 710 conversations, 380 of them
+  from there: internal testing. It had pushed the `unknown` app to 28% of some weeks.
+- **New apps from hosts and brands the 300 conversation sample missed**: `flash` (Flash Announcement
+  Bar, Countdown Timer, AI Chatbot) and `free_gift` (Free Gift With Order, zenapps hosts).
+- **A URL marker only keeps a real hostname.** Auto-linked phone numbers arrive as URLs whose host
+  is the number, and the first version kept them as `[URL:555-...]`. Anything that is not a
+  hostname becomes `[PHONE]`, `[URL:ip-address]` or `[URL:unknown]`.
+- **Phone matching stays on one line**, digit runs over 15 digits become `[TOKEN]`, and text is
+  redacted a second time after boilerplate lines are removed.
+- **Grams carrying 7 or more digits in numeric tokens are dropped.** They are ids, amounts or the
+  two halves of a phone number.
+- **Template rule for boilerplate**: besides the brief's rule (more than 25 conversations, over 20
+  characters), a line of 40 or more characters repeated in 5 or more conversations is boilerplate
+  (`BOILERPLATE_LONG_MIN_CONVS`). In email, 21% of long lines repeat across 3 or more conversations,
+  against 3% in chat: newsletters, solicitations and automated notices. This flagged 873 lines and
+  changed 3,115 messages.
+- **Rising also needs an exact Poisson tail probability below 0.0001** (`pMax`). About 40,000
+  phrases are tested every week, and with the z-score alone "5 conversations where 1 is expected"
+  passed, which happens by chance about once in 270 phrases. Typical weeks went from 24 to 33
+  Rising rows down to 13 to 16.
+- **Auto-reply filter audit**: on 150 random email conversations it dropped 21 of 248 merchant
+  messages (8.5%). 20 of the 21 were the opening message and left the conversation with no text,
+  which is the shape of an auto-responder answering outbound mail, not of a false positive.
+- **Known gap**: split by app computes every app line separately (about 1.1 s uncached for 3 series
+  across 9 apps, 5 ms cached). The plain 3 series query is 180 ms at p95.
