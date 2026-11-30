@@ -15,6 +15,7 @@ export interface Config {
   intercomConcurrency: number;
   retentionMonths: number;
   boilerplateMinConvs: number;
+  boilerplateLongMinConvs: number;
   backgroundMaxShare: number;
   minDenominator: number;
 }
@@ -70,6 +71,7 @@ export function loadConfig(env: Env = process.env, opts: { requireSecrets?: bool
     intercomConcurrency: num(env, 'INTERCOM_CONCURRENCY', 4, 1, 32),
     retentionMonths: num(env, 'RETENTION_MONTHS', 13, 1, 60),
     boilerplateMinConvs: num(env, 'BOILERPLATE_MIN_CONVS', 25, 2, 100000),
+    boilerplateLongMinConvs: num(env, 'BOILERPLATE_LONG_MIN_CONVS', 5, 2, 100000),
     backgroundMaxShare: num(env, 'BACKGROUND_MAX_SHARE', 0.05, 0.001, 1),
     minDenominator: num(env, 'MIN_DENOMINATOR', 20, 1, 100000),
   };

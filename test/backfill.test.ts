@@ -19,7 +19,7 @@ function corpus(n: number): ConversationDetail[] {
         at,
         contactId: `contact-${i % 7}`,
         externalId: i % 7 === 0 ? null : `shop-${i % 7}.myshopify.com`,
-        sourceBody: `message number ${i} about ${i % 2 ? 'the size chart popup' : 'a refund for being charged twice'}`,
+        sourceBody: `message ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}q about ${i % 2 ? 'the size chart popup' : 'a refund for being charged twice'}`,
         parts: [part('comment', admin(), 'ADMIN ONLY TEXT', at + 60), part('comment', user(), `follow up ${i}`, at + 120)],
       }),
     );

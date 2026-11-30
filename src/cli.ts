@@ -96,6 +96,12 @@ async function moversCommand(opts: Record<string, string>): Promise<Record<strin
     const now = () => Math.floor(Date.now() / 1000);
     syncAppsToDb(db, loadAppsConfig('config/apps.json'));
     if (opts['confirm-classifier']) setClassifierConfirmed(db, opts['confirm-classifier'] !== 'false', now());
+    if (opts['rebuild-boilerplate'] === 'true') {
+      const { rebuildBoilerplate } = await import('./ingest/aggregate.js');
+      const b = rebuildBoilerplate(db, config.boilerplateMinConvs, now(), config.boilerplateLongMinConvs);
+      console.error(JSON.stringify({ boilerplateFlagged: b.flagged, messagesChanged: b.messagesChanged }));
+      opts.reclean = 'true';
+    }
     if (opts.reclean === 'true') {
       const { recleanMessages } = await import('./ingest/aggregate.js');
       console.error(JSON.stringify(recleanMessages(db)));

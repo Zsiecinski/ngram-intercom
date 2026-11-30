@@ -379,6 +379,20 @@ describe('database upsert and aggregates', () => {
     expect(db.prepare("SELECT COUNT(*) n FROM ngram_weekly WHERE gram = 'charged twice'").get()).toEqual({ n: 1 });
   });
 
+  it('a long line repeated in a handful of conversations is a template and is removed', () => {
+    const db = openDb(':memory:');
+    const template = 'We help Shopify stores grow their organic traffic with proven SEO packages.';
+    for (let i = 0; i < 5; i++) upsertConversation(db, processConversation(conv({ sourceBody: `${template}
+reply number ${i} with something of my own`, contactId: `t${i}` }), null, ctx()));
+    // a short line repeated just as often is not a template
+    for (let i = 0; i < 5; i++) upsertConversation(db, processConversation(conv({ sourceBody: `size chart not showing
+extra words ${'x'.repeat(i + 1)}`, contactId: `s${i}` }), null, ctx()));
+    const result = rebuildBoilerplate(db, 25, T0, 5);
+    expect(result.flagged).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text LIKE '%SEO packages%'").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text LIKE '%size chart not showing%'").get()).toEqual({ n: 5 });
+    expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text LIKE '%something of my own%'").get()).toEqual({ n: 5 });
+  });
   it('boilerplate rebuild flags lines seen in many conversations and re-cleans stored messages', () => {
     const db = openDb(':memory:');
     const footer = 'This email and any attachments are confidential.';
@@ -387,7 +401,7 @@ describe('database upsert and aggregates', () => {
       upsertConversation(db, processConversation(conv({ sourceBody: `${topics[i]} and more words here\n${footer}`, contactId: `c${i}` }), null, ctx()));
     }
     upsertConversation(db, processConversation(conv({ sourceBody: footer, contactId: 'only-footer' }), null, ctx()));
-    const result = rebuildBoilerplate(db, 5, T0);
+    const result = rebuildBoilerplate(db, 5, T0, 99);
     expect(result.flagged).toBe(1);
     expect(result.messagesChanged).toBe(7);
     expect(db.prepare("SELECT COUNT(*) n FROM messages WHERE text LIKE '%confidential%'").get()).toEqual({ n: 0 });

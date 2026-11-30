@@ -1,5 +1,8 @@
 import type { Db } from '../db/schema.js';
-import { boilerplateCandidates, removeBoilerplate, textHash } from './clean.js';
+import { boilerplateCandidates, normalizeLine, removeBoilerplate, textHash } from './clean.js';
+
+export const BOILERPLATE_LONG_LEN = 40;
+export const BOILERPLATE_LONG_MIN_CONVS = 5;
 import { conversationGrams, type WordLists } from './ngrams.js';
 import { redact } from './redact.js';
 
@@ -145,7 +148,7 @@ export function loadBoilerplate(db: Db): Set<string> {
  * `minConvs` conversations as boilerplate (the flag is sticky), then removes those lines from stored
  * messages. Returns the weeks whose aggregates are stale.
  */
-export function rebuildBoilerplate(db: Db, minConvs: number, now: number): { flagged: number; messagesChanged: number; weeks: string[] } {
+export function rebuildBoilerplate(db: Db, minConvs: number, now: number, longMinConvs = BOILERPLATE_LONG_MIN_CONVS): { flagged: number; messagesChanged: number; weeks: string[] } {
   const counts = new Map<string, { count: number; line: string }>();
   let currentConv = '';
   let seen = new Set<string>();
@@ -175,7 +178,10 @@ export function rebuildBoilerplate(db: Db, minConvs: number, now: number): { fla
     );
     for (const [hash, entry] of counts) {
       // Only keep rows that matter: flagged lines, or lines at least a fifth of the way there.
-      const isBoilerplate = entry.count > minConvs ? 1 : 0;
+      // A long line repeated word for word in several conversations is a template, not a merchant
+      // describing something: on real data 21% of long email lines repeat, against 3% in chat.
+      const isLong = normalizeLine(entry.line).length >= BOILERPLATE_LONG_LEN;
+      const isBoilerplate = entry.count > minConvs || (isLong && entry.count >= longMinConvs) ? 1 : 0;
       if (!isBoilerplate && entry.count < Math.max(3, Math.ceil(minConvs / 5))) continue;
       upsert.run(hash, entry.count, entry.line.slice(0, 300), isBoilerplate, now);
       flagged += isBoilerplate;
