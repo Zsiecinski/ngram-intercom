@@ -156,7 +156,8 @@ function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightP
   const { week, window, expected, appWeek, appBase } = c.numbers;
   const w = p.handlingWeeks;
   // A 4-week total reads like a weekly number unless the weekly rate is next to it.
-  const perWeek = `About ${one(window.n / w)} requests a week.`;
+  const weekly = window.n / w;
+  const perWeek = `About ${weekly >= 3 ? Math.round(weekly) : one(weekly)} ${weekly >= 3 || one(weekly) !== "1" ? "requests" : "request"} a week.`;
   switch (kind) {
     case 'rising':
       return `${plural(week.n, 'request')} from ${plural(week.shops, 'shop')} this week. The ${p.baselineWeeks} weeks before point to about ${one(expected)}.`;
