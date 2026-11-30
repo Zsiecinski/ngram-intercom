@@ -21,6 +21,8 @@ interface Review {
   bulk: Sample[];
   borderline: Sample[];
   notification: Sample[];
+  unclear: Sample[];
+  unclearTotal: number;
 }
 
 const KIND_NAMES: Record<string, string> = {
@@ -81,5 +83,6 @@ export async function renderReview(shell: Shell): Promise<void> {
     section('Classified as bulk email', 'These would be removed from the feed, totals and outcome stats. They stay searchable behind a toggle.', data.bulk),
     section('Borderline, kept as merchant requests', 'Email that scored close to the threshold (5) but was kept.', data.borderline),
     section('Classified as system notifications', 'Also removed from the feed and totals.', data.notification),
+    section('Unclear: one unanswered email that asks us nothing', `${num(data.unclearTotal)} conversations in 12 months look like this and are currently kept. Are these merchants we never answered, or unsolicited mail?`, data.unclear),
   );
 }

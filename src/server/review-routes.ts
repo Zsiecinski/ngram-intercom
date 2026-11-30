@@ -20,6 +20,8 @@ export const reviewRoutes: RouteModule = (app, ctx) => {
   const { db } = ctx;
   const live = 'deleted = 0 AND excluded IS NULL';
   const cols = "id, day, app_key AS app, segment, source_type AS source, kind_score AS score, kind_signals AS signals, merchant_msg_count AS messages";
+  const UNCLEAR = `kind = 'merchant_request' AND source_type = 'email' AND merchant_msg_count = 1 AND kind_score < 3
+    AND kind_signals LIKE '%nobody replied%' AND kind_signals NOT LIKE '%asks us something%' AND kind_signals NOT LIKE '%short message%'`;
   const firstText = db.prepare('SELECT text FROM messages WHERE conversation_id = ? ORDER BY seq LIMIT 1');
   const present = (r: Row) => {
     const text = (firstText.get(r.id) as { text: string } | undefined)?.text ?? '';
@@ -58,6 +60,9 @@ export const reviewRoutes: RouteModule = (app, ctx) => {
       // Borderline: email kept as a merchant request although it scored close to the threshold.
       borderline: sample("kind = 'merchant_request' AND source_type = 'email' AND kind_score >= 3"),
       notification: sample("kind = 'notification'"),
+      // Unclear: one unanswered email of some length that asks us nothing. Kept for now.
+      unclear: sample(UNCLEAR),
+      unclearTotal: (db.prepare(`SELECT COUNT(*) AS n FROM conversations WHERE ${live} AND merchant_msg_count > 0 AND ${UNCLEAR}`).get() as { n: number }).n,
     };
   });
 };
