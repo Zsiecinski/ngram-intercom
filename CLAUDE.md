@@ -62,10 +62,10 @@ arrive as `unknown` on 2.18: log and skip.
 - Deploy the committed HEAD: `NGRAM_DEPLOY_HOST=<ssh host> sh scripts/deploy.sh` (copies, `npm ci`,
   build, installs units, restarts the web app). It never touches nginx.
 - `systemctl restart ngram-intercom`, `journalctl -u ngram-intercom -f`
-- Nightly: `ngram-sync.timer` (sync then movers), `ngram-backup.timer`. Run by hand with
+- Nightly: `ngram-sync.timer` (sync, phrase feed, then `pipeline`: topics and insights), `ngram-backup.timer`. Run by hand with
   `systemctl start ngram-sync.service`.
 - CLI on the VPS: `cd /opt/ngram-intercom && sudo -u ngram node --env-file=/etc/ngram-intercom/ngram.env dist/cli.js <command>`
-  Commands: check, sync:backfill, sync:incremental, remap, movers, backup, verify.
+  Commands: check, sync:backfill, sync:incremental, remap, movers, topics, insights, pipeline, backtest, backup, verify.
 - nginx site `ngram-kbpulse` shares the server with other sites: run `nginx -t` and compare every
   site's status before and after any change. Reload, never restart.
 
@@ -81,8 +81,16 @@ arrive as `unknown` on 2.18: log and skip.
   `movers --rebuild-boilerplate` (both rebuild the weekly phrase counts).
 - Long shell heredocs with JS full of backslashes get mangled: use the edit tools.
 
+## Insight feed
+
+- `src/topics/` (embeddings, topics, themes, noise flags), `src/insights/` (detectors, help article check, insight text, brief).
+- Thresholds: `config/insights.json`. Help center to app mapping lives there too.
+- After changing topic naming or noise rules: `topics --reflag` (and `--rename` to rename everything), then `insights --weeks=9`.
+- Topic and theme titles are the only model-written text. Phrase-based titles (no model) never lead an insight.
+
 ## Docs
 
 - `docs/DECISIONS.md`: choices made without asking, with reasons
 - `docs/API_NOTES.md`: where live Intercom behavior differs from the docs
 - `docs/DISCOVERY.md`: Phase 2 findings on real data (no PII)
+- `docs/BACKTEST.md`: top insights for the last 8 weeks, with `docs/backtest-eval.csv` and `scripts/precision.mjs`

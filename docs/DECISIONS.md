@@ -286,3 +286,55 @@ Zach answered "do what you think is best" to the three open questions, so:
   0.54. Some topics are filler by nature (requests for a human, acknowledgement replies, guest
   post pitches, marketing outreach). They are kept as topics so they stay countable, and will be
   flagged as noise in phase 5 so they cannot become insights.
+
+## Feed rebuild, phases 5 to 10: detectors, insights, brief (2026-11-30)
+
+Zach said to use my judgement on the topic grouping, so these were decided without asking.
+
+- **Themes on top of topics.** About 200 merchant requests a week spread over 368 topics leaves
+  one or two requests per topic per week: in the week of Nov 23 no topic had 5 shops. Topics are
+  therefore grouped into themes (average-linkage on topic centres, join at 0.45, at most 40 per
+  app; 111 themes). Detectors run on themes. When one clearly named topic is at least 60% of a
+  theme's requests, the insight carries that topic's name.
+- **Topics that are not merchant requests leave the corpus.** Topics labelled filler are sorted
+  by the naming model (from the title and phrase strings only) into request, vague, wants a
+  human, outreach, automated. Conversations in outreach and automated topics (868) get kind
+  bulk_email or notification, so the chart, totals and feed all leave them out the same way.
+  `topics --reflag` undoes and redoes this. Vague, wants-a-human and filler topics stay in the
+  totals but are not part of any theme.
+- **Phrases need 3 shops.** A phrase describes a topic only if at least 3 shops used it. This
+  came from finding a person's name and a store's name as phrase-based topic titles. Topics were
+  renamed once after the change. Phrase-based titles never lead an insight.
+- **Windows.** "Usual" is the 8 weeks before the scored week. Volume (rising, new, falling, app
+  volume, language mix) compares one week. Handling (Fin hand-off, CSAT, repeat contact) looks at
+  the 4 weeks ending with the scored week, against the app's rate over the 8 weeks before that,
+  because one week has too few Fin conversations or ratings per theme to say anything.
+- **Expected volume follows the app.** A theme's expected count is its share of the app over the
+  baseline times the app's requests this week, so a quiet or busy week for the whole app does not
+  make every theme fall or rise. The app-level change is its own insight.
+- **Tests.** Rising and falling use exact Poisson tails (p at most 0.02), Fin hand-off and
+  language mix exact binomial tails. Thresholds are in `config/insights.json` /
+  `DEFAULT_INSIGHT_PARAMS`.
+- **Impact score.** Extra requests a week behind all of an insight's signals (handling signals
+  as excess hand-offs, bad ratings times 1.5, excess repeats, each per week; app volume at 0.15),
+  times sqrt(shops / 10) capped at 1, halved when one shop has half or more of the requests.
+- **Floors.** 5 shops on the All tab, 3 on an app tab, applied when the page is requested.
+  Below 3 shops an insight is stored as hidden and listed under "Hidden as noise" with the reason.
+- **Calendar.** Black Friday, Cyber Monday and the year end are seeded as events (kind calendar).
+  They are mentioned only on insights about volume, and in the brief.
+- **Help article check.** Published articles are read from the Articles API (read only, 1,299 of
+  1,711) and embedded locally. Both sides are mean-centred per app (otherwise one generic article
+  matched everything). Each request looks for its own closest article; a theme is covered when
+  half of its requests have one within 0.30, partly covered from a quarter. The wording stays
+  hedged ("possible knowledge gap") because this is a similarity measure, not a reading of the
+  article. The API list does not expose translations, so the language of an article is taken from
+  its URL; every help center is English only by that measure.
+- **Insight text is templates.** In phrases_only mode every sentence is built from stored counts.
+  The redacted_text mode (Claude-written text with sentence checking) is not built; the setting
+  is read but changes nothing yet.
+- **Suggested actions** come from a fixed list of 11 (`ACTIONS` in src/insights/build.ts).
+- **Search by meaning** embeds the query in the web process (model loads on first use, about 2
+  seconds) and counts requests at least 0.40 similar.
+- **Nightly order.** sync, kinds, phrase feed, then `pipeline`: topics (embed, place, name,
+  flag, themes), insights (articles, detectors, insights, brief). Measured on the VPS with no new
+  requests: topics 5 s at 732 MB, insights 39 s at 972 MB. A full re-embed is about 12.5 minutes.

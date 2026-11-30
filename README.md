@@ -311,3 +311,19 @@ Deliberately not built yet:
 - A weekly digest
 - Plan segmentation (the Shopify plan and app plan are already stored per conversation)
 - Webhooks for same-hour freshness
+
+## The insight feed
+
+The home page is "This week in support": a short brief, then insight cards ranked by impact.
+
+- Requests are grouped by meaning on the server (local embedding model, no text leaves it) into
+  topics, and topics into themes.
+- Detectors compare the last complete week with the 8 weeks before: rising, new and falling
+  themes, Fin handing off more than usual, low CSAT, repeat contact within 14 days, app volume,
+  language mix.
+- Each card has what happened, the numbers, how the requests were handled, why, whether a help
+  article covers it, one suggested action and a confidence level. Small numbers are labelled.
+- `INSIGHT_MODE=phrases_only` (default): only phrase strings, topic titles and counts go to the
+  Claude API, for naming.
+- Commands: `topics`, `insights`, `pipeline` (both, timed), `backtest`. See
+  `docs/BACKTEST.md` and `docs/DECISIONS.md`.
