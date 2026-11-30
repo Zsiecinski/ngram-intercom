@@ -164,6 +164,8 @@ describe('model-written insight text', () => {
     app: 'Kiwi', title: 'Size chart not showing', tag: 'Rising', facts: ['12 requests from 12 shops this week.'],
     excerpts: Array.from({ length: 40 }, (_, i) => ({ lang: 'en', outcome: 'Fin resolved', text: `chart missing ${i} ${'x'.repeat(900)}` })),
     articles: [{ title: 'Why is my chart missing?', url: 'https://help.example/a', body: 'Check the app embed is on.' }],
+    resolutions: [{ fin: 'Please check the embed.', agent: 'Open the theme editor, turn on the Kiwi app embed, then save. The chart shows after a refresh.' }],
+    remarks: [],
   };
 
   it('sends at most 30 excerpts of 600 characters, the facts and the article text', () => {
@@ -183,10 +185,14 @@ describe('model-written insight text', () => {
   });
 
   it('keeps only a real article and a listed action, and falls back when nothing usable is written', () => {
-    const raw = { asking: 'Merchants cannot see the chart.', cause: '', article_verdict: 'answers' as const, article_index: 5, article_note: 'It explains the embed.', action: 'write_article' as const, next_step: 'Add a mobile section.' };
+    const raw = { asking: 'Merchants cannot see the chart.', cause: '', article_verdict: 'answers' as const, article_index: 5, article_note: 'It explains the embed.', action: 'write_article' as const, next_step: 'Add a mobile section.', fin_gap: 'Agents gave the exact embed steps.', draft_title: 'Turn on the app embed', draft_body: 'Open the theme editor. Turn on the Kiwi app embed and save. Refresh the product page and the chart shows. If it still does not show, check the product is matched to a chart.' };
     expect(finish(raw, input, 'm')!.article).toMatchObject({ verdict: 'does_not_answer', title: null });
     expect(finish({ ...raw, article_index: 0 }, input, 'm')!.article).toMatchObject({ verdict: 'answers', title: 'Why is my chart missing?' });
     expect(finish({ ...raw, asking: 'There were 12 of them.' }, input, 'm')).toBeNull();
+    expect(finish(raw, input, 'm')!.draft).toMatchObject({ title: 'Turn on the app embed' });
+    expect(finish({ ...raw, draft_body: `${raw.draft_body} Write to [EMAIL].` }, input, 'm')!.draft).toBeNull();
+    expect(finish(raw, { ...input, resolutions: [] }, 'm')!.draft).toBeNull();
+    expect(writePayload(input)).toContain('Agent said: Open the theme editor');
   });
 
   it('writes once per insight, caches it, and replaces the article line with the verdict', async () => {
@@ -196,7 +202,7 @@ describe('model-written insight text', () => {
     let calls = 0;
     const write = async () => {
       calls += 1;
-      return { asking: 'Checkout fails at the payment step.', cause: 'It follows a payment app update.', article_verdict: 'no_article' as const, article_index: -1, article_note: 'An article should cover the payment step.', action: 'report_bug' as const, next_step: 'Reproduce the failure and file it.' };
+      return { asking: 'Checkout fails at the payment step.', cause: 'It follows a payment app update.', article_verdict: 'no_article' as const, article_index: -1, article_note: 'An article should cover the payment step.', action: 'report_bug' as const, next_step: 'Reproduce the failure and file it.', fin_gap: '', draft_title: '', draft_body: '' };
     };
     const first = await enrichInsights(db, DEMO_WEEK, { write, model: 'm' }, DEMO_NOW);
     expect(first.written).toBe(calls);

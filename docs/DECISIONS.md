@@ -405,3 +405,36 @@ is now set on the VPS.
   moment. For 12 weeks the group stays out of the lists and the brief mail, and a "Handled"
   section shows then against now, measured the same way (4 weeks ending with the viewed week).
   Volume cards cannot be marked. Undo removes the mark.
+
+## Using more of Intercom and Claude (2026-11-30)
+
+Zach approved all of this, including storing replies and writing draft articles to Intercom.
+
+- **Replies are stored.** Comments by Fin and by agents are kept in `replies` (at most 12 per
+  conversation, 1,500 characters each), redacted with the same rules as merchant text. They are
+  not part of the corpus: no phrase counts, no search, no topics. A deleted conversation loses
+  its replies too. Conversations from 2026-08-31 on were refetched to fill them in.
+- **Also stored per conversation:** seconds to the first reply, seconds to the first reply by a
+  person, Intercom's time to first close, and the redacted comment left with a rating.
+- **Plan.** A shop counts as paid when its app plan is on record and does not contain "free".
+  Insights say how many requests come from paid shops and name the top plans. Many shops have
+  no plan on record, so the share is a lower bound.
+- **Wait for a person** is the median time from the merchant's first message to the first reply
+  by an agent, over requests an agent replied to. Shown when there are at least 3.
+- **Claude drafts the fix.** For up to 6 requests that an agent answered, Claude gets Fin's last
+  answer and the agent's replies, plus comments left with low ratings. It returns one sentence
+  on what agents said that Fin did not, and, when the answers are repeatable, a draft article of
+  at most 220 words built only from those answers and the existing articles. A draft with a
+  redaction marker is discarded. Drafts are marked as needing a human check.
+- **Saving to Intercom** creates a new article with `state: draft` through `POST /articles`,
+  only when the button is pressed. Nothing published is ever changed. This is the tool's only
+  write to Intercom.
+- **Ask box.** A question is embedded locally, matched like search by meaning over the last 90
+  days, and the 30 closest requests go to Claude with counted facts. Sentences whose numbers are
+  not in those facts are dropped. Available only in redacted_text mode.
+- **Hourly watch** instead of webhooks. Webhooks need a public endpoint without the login, which
+  means changing the reverse proxy. `ngram-watch.timer` runs a light sync at :40 every hour
+  except 03:40, places new requests into topics and mails a spike: an app at 8 or more requests
+  in 3 hours and 3 times its usual for those hours, or a theme at 5 or more from 4 shops in 24
+  hours and 4 times its usual, each at p of 0.001 or less. The same spike is not mailed again
+  for 12 hours.

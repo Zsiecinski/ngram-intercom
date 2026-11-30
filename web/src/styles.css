@@ -316,3 +316,15 @@ details.filters .bar:last-child { margin-bottom: 0; }
 .insight.handled { border-left-color: #6a8f5e; }
 .tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 8px; }
 .tiles.two .tile-label { min-height: 0; }
+
+.tiles { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ---- ask box and drafts ---- */
+.askbox { margin: -6px 0 18px; }
+.ask { display: flex; gap: 8px; }
+.ask input { flex: 1; min-width: 0; padding: 9px 12px; font-size: 15px; }
+.ask-out { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-top: 8px; }
+.ask-out .asking { margin: 0 0 6px; font-size: 16px; }
+.draft-body { white-space: pre-wrap; font-family: inherit; font-size: 14px; background: #fbf8f1; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+.examples.draft summary { font-weight: 600; }

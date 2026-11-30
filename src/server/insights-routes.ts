@@ -26,6 +26,38 @@ interface Row {
   data_json: string;
 }
 
+/** The small subset of Markdown the drafts use: paragraphs, numbered and bulleted lists, headings, bold. */
+export function markdownToHtml(md: string): string {
+  const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  const out: string[] = [];
+  let list: 'ol' | 'ul' | null = null;
+  const close = () => {
+    if (list) out.push(`</${list}>`);
+    list = null;
+  };
+  for (const raw of md.split('\n')) {
+    const line = raw.trim();
+    const ol = /^\d+[.)]\s+(.*)$/.exec(line);
+    const ul = /^[-*]\s+(.*)$/.exec(line);
+    const h = /^#{1,4}\s+(.*)$/.exec(line);
+    if (ol || ul) {
+      const kind = ol ? 'ol' : 'ul';
+      if (list !== kind) {
+        close();
+        out.push(`<${kind}>`);
+        list = kind;
+      }
+      out.push(`<li>${esc((ol ?? ul)![1]!)}</li>`);
+      continue;
+    }
+    close();
+    if (!line) continue;
+    out.push(h ? `<h2>${esc(h[1]!)}</h2>` : `<p>${esc(line)}</p>`);
+  }
+  close();
+  return out.join('');
+}
+
 export const FEEDBACK_REASONS = ['Not a real change', 'Already knew this', 'Wrong grouping', 'Too small to matter', 'Nothing to act on'];
 
 const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,10 +105,12 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
           windowWeeks: d.numbers.windowWeeks, requests: d.numbers.window.n, fin: d.numbers.window.fin, escalated: d.numbers.window.escalated, finRate: d.handling.finRate, finBase: d.handling.finBaseRate,
           rated: d.numbers.window.rated, csat: d.handling.csat, csatBase: d.handling.csatBase, repeats: d.numbers.window.repeats, repeatRate: d.handling.repeatRate, repeatBase: d.handling.repeatBaseRate,
           noReply: d.numbers.window.noReply, humanOnly: d.numbers.window.humanOnly,
+          replied: d.numbers.window.replied ?? 0, replyMedian: d.numbers.window.replyMedian ?? null, paid: d.numbers.window.paid ?? 0,
         },
         series: d.numbers.series, scope: handlingLed ? 'window' : 'week', conversations: ids.length,
         theme: d.theme, lang: d.lang, level: d.level, topics: d.topics.slice(0, 5), examples,
-        written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url } : null,
+        written: d.written ? { asking: d.written.asking, cause: d.written.cause, nextStep: d.written.nextStep, verdict: d.written.article.verdict, articleUrl: d.written.article.url, finGap: d.written.finGap ?? '', draft: d.written.draft ?? null, draftArticle: d.written.draftArticle ?? null } : null,
+        canSaveDraft: !!ctx.deps.createDraftArticle,
         feedback: fb ? { useful: fb.useful === 1, reason: fb.reason } : null,
       };
     };
@@ -108,6 +142,23 @@ export function insightsRoutes(params: InsightParams = loadInsightParams()): Rou
       const snapshot = { perWeek: Number((d.numbers.window.n / d.numbers.windowWeeks).toFixed(1)), finRate: d.handling.finRate };
       db.prepare('INSERT INTO insight_handled (key, app_key, title, tag, week, snapshot_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET app_key = excluded.app_key, title = excluded.title, tag = excluded.tag, week = excluded.week, snapshot_json = excluded.snapshot_json, created_at = excluded.created_at').run(key, row.app_key, row.title, d.tag, week, JSON.stringify(snapshot), ctx.now());
       return { handled: true };
+    });
+
+    app.post('/api/insights/draft-article', async (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const week = String(b.week ?? '');
+      const key = String(b.key ?? '');
+      if (!ctx.deps.createDraftArticle) throw new HttpError(409, 'No Intercom token is configured on the server');
+      const row = WEEK_RE.test(week) ? (db.prepare('SELECT id, data_json FROM insights WHERE week = ? AND key = ?').get(week, key) as { id: number; data_json: string } | undefined) : undefined;
+      if (!row) throw new HttpError(404, 'Insight not found');
+      const d = JSON.parse(row.data_json) as InsightData;
+      if (!d.written?.draft) throw new HttpError(400, 'This insight has no draft');
+      if (d.written.draftArticle) return { article: d.written.draftArticle, existing: true };
+      // Always a new, unpublished article. Published content is never touched.
+      const article = await ctx.deps.createDraftArticle(d.written.draft.title, markdownToHtml(d.written.draft.body));
+      d.written.draftArticle = article;
+      db.prepare('UPDATE insights SET data_json = ? WHERE id = ?').run(JSON.stringify(d), row.id);
+      return { article, existing: false };
     });
 
     app.get('/api/insights', async (req: FastifyRequest<{ Querystring: Query }>) => {

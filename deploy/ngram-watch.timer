@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly ngram-intercom sync and spike alert
+
+[Timer]
+# Every hour at :40, except 03:40 when the nightly job is running.
+OnCalendar=*-*-* 00,01,02,04,05,06,07,08,09,10,11,12,13,14,15,16,17,18,19,20,21,22,23:40:00
+Unit=ngram-watch.service
+
+[Install]
+WantedBy=timers.target

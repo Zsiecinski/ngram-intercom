@@ -20,6 +20,10 @@ export interface AppDeps {
   webDir?: string;
   logLevel?: string;
   now?: () => number;
+  /** Saves an unpublished draft article in Intercom. Absent when no token is configured. */
+  createDraftArticle?: (title: string, html: string) => Promise<{ id: string; url: string | null }>;
+  /** Answers a question from matched excerpts. Absent outside redacted_text mode. */
+  ask?: { fn: import('../insights/write.js').AskFn; model: string };
 }
 
 export class HttpError extends Error {

@@ -478,6 +478,30 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (name === 'watch') {
+    // Hourly: a light sync, place new requests into topics, mail any spike.
+    const { runIncremental } = await import('./sync/incremental.js');
+    const deps = syncDeps(loadConfig());
+    const sync = await runIncremental(deps, { shouldStop: stopSignal() });
+    deps.db.close();
+    const topics = await topicsCommand({ ...opts, 'no-name': 'true' });
+    const config = loadConfig(process.env, { requireSecrets: false });
+    const { findSpikes, newSpikes, spikeMail } = await import('./watch.js');
+    const { mailConfig, sendMail } = await import('./notify.js');
+    const db = openDb(dbPath(config.dataDir));
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const spikes = findSpikes(db, now);
+      const mail = mailConfig();
+      const fresh = opts['dry-run'] === 'true' ? [] : newSpikes(db, spikes, now);
+      if (fresh.length > 0 && mail) await sendMail(mail, spikeMail(fresh, mail));
+      console.log(JSON.stringify({ changed: (sync as { changed?: number }).changed ?? null, embedded: topics.embedded, spikes: spikes.map((s) => ({ key: s.key, n: s.n, usual: s.usual, shops: s.shops })), mailed: fresh.length }));
+    } finally {
+      db.close();
+    }
+    return 0;
+  }
+
   if (name === 'notify') {
     console.log(JSON.stringify(await notifyCommand(opts)));
     return 0;
@@ -529,6 +553,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`  ${'backup'.padEnd(18)} VACUUM INTO a dated, verified backup (BACKUP_DIR, BACKUP_KEEP_DAYS)`);
     console.error(`  ${'verify'.padEnd(18)} acceptance checks on real data (--live --sample=20 --auto-replies=150)`);
     console.error(`  ${'topics'.padEnd(18)} embed requests locally, group them into topics and themes, name them (--refit --refit-themes --no-name --rename --reflag)`);
+    console.error(`  ${'watch'.padEnd(18)} hourly: light sync, place new requests, email any spike (--dry-run)`);
     console.error(`  ${'notify'.padEnd(18)} email the weekly brief (--brief --week=YYYY-MM-DD), a failure alert (--failure --unit=name) or a test (--test); --dry-run prints it`);
     console.error(`  ${'pipeline'.padEnd(18)} the nightly steps after the sync: topics, then insights, each timed`);
     console.error(`  ${'backtest'.padEnd(18)} score the last N complete weeks and print their top insights (--weeks=8 --top=5 --format=csv)`);

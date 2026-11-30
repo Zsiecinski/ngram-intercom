@@ -97,6 +97,13 @@ const one = (x: number) => (Math.abs(x) >= 10 ? String(Math.round(x)) : x.toFixe
 const plural = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const rate = (a: number, b: number) => (b > 0 ? a / b : null);
 
+/** "25 min", "3 h", "2 days". */
+export function duration(seconds: number): string {
+  if (seconds < 5400) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  if (seconds < 36 * 3600) return `${Math.round(seconds / 3600)} h`;
+  return `${Math.round(seconds / 86400)} days`;
+}
+
 export function shortDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
@@ -108,8 +115,8 @@ export function loadConvs(db: Db, from: string, to: string): Conv[] {
     .prepare(
       `SELECT c.id, c.week, COALESCE(c.first_merchant_at, c.created_at) AS at, c.app_key AS app, c.shop_key AS shop, c.contact_hash AS contact, COALESCE(c.language, 'und') AS lang,
               c.segment, c.rating, c.topic_id AS topic,
-              t.theme_id AS theme
-       FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id
+              t.theme_id AS theme, c.app_plan AS plan, x.human_reply_secs AS humanSecs
+       FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id LEFT JOIN conv_extra x ON x.conversation_id = c.id
        WHERE ${CORPUS.replace(/\b(deleted|excluded|merchant_msg_count|week|kind)\b/g, 'c.$1')} AND c.week >= ? AND c.week <= ?`,
     )
     .all(from, to) as Conv[];
@@ -194,6 +201,7 @@ function handlingText(c: Candidate, appName: string, p: InsightParams): InsightD
   parts.push(m.rated > 0 ? `${plural(m.rated, 'rating')}, average ${one(csat ?? 0)}${csatBase !== null ? ` (${appName} average ${one(csatBase)})` : ''}.` : 'No ratings.');
   const repeatRate = rate(m.repeats, m.n);
   if (c.level === 'theme' && m.repeats > 0) parts.push(`${m.repeats} came from a merchant who had already written about this within ${p.repeatDays} days.`);
+  if (m.replied >= 3 && m.replyMedian !== null) parts.push(`A person first replied after a median of ${duration(m.replyMedian)}${b.replyMedian !== null ? ` (${appName} median ${duration(b.replyMedian)})` : ''}.`);
   return { text: `Last ${p.handlingWeeks} weeks: ${parts.join(' ')}`, finRate, finBaseRate: finBase, csat, csatBase, repeatRate, repeatBaseRate: rate(b.repeats, b.themed) };
 }
 
@@ -312,6 +320,12 @@ export function buildInsights(opts: BuildOptions): { insights: StoredInsight[]; 
     }
     if (c.level === 'theme' && dominantLang) why.push(`${dominantLang.n} of ${dominantLang.of} are in ${langName(dominantLang.code)}.`);
     if (concentrated) why.push(`${main.topShop} of ${main.n} came from one shop.`);
+    // Who is affected: paid plans, when the share differs from the app's usual mix or is most of them.
+    if (c.level !== 'app' && main.n >= 4 && main.paid > 0) {
+      const names = main.plans.slice(0, 3).map((x) => `${x.plan} ${x.n}`).join(', ');
+      const usual = c.numbers.appBase.paidShare;
+      why.push(`${main.paid} of ${main.n} are from shops on a paid plan (${names})${usual !== null ? `. Across ${appName} it is ${pct(usual)}` : ''}.`);
+    }
     // The calendar only explains changes in volume, not how requests were handled.
     if (!handlingLed && primary.kind !== 'language_shift') {
       for (const e of events) if (e.when === 'this week' || c.level === 'app') why.push(e.when === 'this week' ? `The week included ${e.label} (${shortDay(e.date)}).` : `${e.label} (${shortDay(e.date)}) is the week after.`);

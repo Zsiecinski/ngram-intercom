@@ -69,6 +69,33 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   }
   body.append(brief);
 
+  // ---- ask a question ----
+  const askInput = h('input', { type: 'text', placeholder: 'Ask about the last 90 days, for example: what do merchants say about refunds?', 'aria-label': 'Ask a question', maxLength: 300 });
+  const askOut = h('div', { class: 'ask-out', hidden: true });
+  const askForm = h('form', { class: 'ask', 'data-testid': 'ask' }, askInput, h('button', { class: 'btn primary', type: 'submit' }, 'Ask'));
+  askForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = askInput.value.trim();
+    if (q.length < 3) return;
+    askOut.hidden = false;
+    clear(askOut);
+    askOut.append(h('div', { class: 'muted' }, 'Reading the matching requests...'));
+    try {
+      const res = await api.ask({ q, app: feed.app });
+      clear(askOut);
+      askOut.append(h('p', { class: 'asking' }, res.answer), h('div', { class: 'muted small' }, res.facts.join(' ')));
+      if (res.conversations.length > 0) {
+        const list = h('details', { class: 'examples' }, h('summary', {}, `${res.conversations.length} of the ${num(res.matched)} matching requests`));
+        for (const c of res.conversations) list.append(h('div', { class: 'match' }, h('div', { class: 'snippet' }, c.snippet), h('div', { class: 'meta' }, h('span', {}, c.date), h('span', {}, appName(c.app)), h('span', {}, SEGMENT_NAMES[c.segment] ?? c.segment), h('a', { href: c.intercomUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Intercom'))));
+        askOut.append(list);
+      }
+    } catch (err) {
+      clear(askOut);
+      askOut.append(h('div', { class: 'error' }, err instanceof Error ? err.message : 'Could not answer'));
+    }
+  });
+  body.append(h('section', { class: 'askbox' }, askForm, askOut));
+
   // ---- conversations drawer ----
   let drawer: HTMLElement | null = null;
   const openConversations = (insight: Insight) => {
@@ -134,10 +161,15 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     tiles.append(s.rated > 0 && s.csat !== null ? tile('CSAT', s.csat.toFixed(1), `${s.rated} rating${s.rated === 1 ? '' : 's'}${s.csatBase !== null ? `, usual ${s.csatBase.toFixed(1)}` : ''}`, s.csatBase !== null && s.csatBase - s.csat >= 0.5 ? 'bad' : '') : tile('CSAT', 'No ratings', `in ${s.windowWeeks} weeks`));
     if (i.level === 'theme') tiles.append(tile('Came back within 14 days', s.repeats > 0 ? pc(s.repeatRate) : 'None', `${s.repeats} of ${s.requests}${s.repeatBase !== null ? `, usual ${pc(s.repeatBase)}` : ''}`, s.repeatRate !== null && s.repeatBase !== null && s.repeats >= 3 && s.repeatRate >= 2 * s.repeatBase ? 'bad' : ''));
     else tiles.append(tile('No reply', String(s.noReply), `of ${s.requests} requests`));
+    if (s.replied >= 3 && s.replyMedian !== null) {
+      const dur = s.replyMedian < 5400 ? `${Math.max(1, Math.round(s.replyMedian / 60))} min` : s.replyMedian < 36 * 3600 ? `${Math.round(s.replyMedian / 3600)} h` : `${Math.round(s.replyMedian / 86400)} days`;
+      tiles.append(tile('Wait for a person', dur, `median of ${s.replied} replies`));
+    }
+    if (s.paid > 0) tiles.append(tile('On a paid plan', `${Math.round((100 * s.paid) / Math.max(1, s.requests))}%`, `${s.paid} of ${s.requests}`));
     el.append(h('div', { class: 'muted small tiles-head' }, `How they were handled, last ${s.windowWeeks} weeks`), tiles);
     const rows = h('dl', { class: 'facts' });
     const fact = (name: string, value: Array<Node | string | null>) => rows.append(h('dt', {}, name), h('dd', {}, ...value));
-    fact('Why', [h('ul', {}, i.written?.cause ? h('li', {}, i.written.cause) : null, ...i.why.map((w) => h('li', {}, w)))]);
+    fact('Why', [h('ul', {}, i.written?.cause ? h('li', {}, i.written.cause) : null, i.written?.finGap ? h('li', {}, i.written.finGap) : null, ...i.why.map((w) => h('li', {}, w)))]);
     if (i.gap.text) {
       const url = i.written ? i.written.articleUrl : i.gap.articles[0]?.url;
       const badge = i.gap.status === 'covered' ? 'Covered' : i.gap.status === 'partial' ? 'Partly covered' : i.gap.status === 'none' ? 'Gap' : null;
@@ -145,6 +177,33 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     }
     fact('Confidence', [h('span', { class: `conf ${i.confidence.level}` }, CONFIDENCE[i.confidence.level] ?? i.confidence.level), ` ${i.confidence.reasons.join(', ')}.`]);
     el.append(rows, h('p', { class: 'action' }, h('b', {}, 'Suggested: '), i.written?.nextStep || i.action.text, i.written?.nextStep ? h('span', { class: 'muted small action-kind' }, i.action.text) : null));
+
+    // the drafted fix, written from how agents answered
+    const draft = i.written?.draft;
+    if (draft) {
+      const box = h('details', { class: 'examples draft', 'data-testid': 'draft' }, h('summary', {}, `Draft article: ${draft.title}`));
+      const copy = h('button', { class: 'btn' }, 'Copy');
+      const status = h('span', { class: 'muted small', role: 'status' });
+      copy.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(`${draft.title}\n\n${draft.body}`);
+        status.textContent = 'Copied.';
+      });
+      const saved = i.written?.draftArticle;
+      const save = h('button', { class: 'btn', disabled: !!saved }, saved ? 'Saved in Intercom as a draft' : 'Save to Intercom as a draft');
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        try {
+          await api.saveDraft({ week: feed.week, key: i.key });
+          save.textContent = 'Saved in Intercom as a draft';
+          status.textContent = 'It is unpublished. Find it under Articles in Intercom.';
+        } catch (err) {
+          save.disabled = false;
+          status.textContent = err instanceof Error ? err.message : 'Could not save';
+        }
+      });
+      box.append(h('div', { class: 'muted small' }, 'Written from what your agents told these merchants. Check it before publishing.'), h('pre', { class: 'draft-body' }, draft.body), h('div', { class: 'insight-actions' }, copy, i.canSaveDraft ? save : null, status));
+      el.append(box);
+    }
 
     // examples
     if (i.examples.length > 0) {

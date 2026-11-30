@@ -139,7 +139,7 @@ export interface Insight {
   gap: { status: string; text: string; articles: Array<{ title: string; url: string | null; locale: string | null; requests: number }> };
   signals: Array<{ kind: string; tag: string }>;
   numbers: { week: number; shops: number; expected: number; window: number; windowWeeks: number; small: boolean };
-  stats: { windowWeeks: number; requests: number; fin: number; escalated: number; finRate: number | null; finBase: number | null; rated: number; csat: number | null; csatBase: number | null; repeats: number; repeatRate: number | null; repeatBase: number | null; noReply: number; humanOnly: number };
+  stats: { windowWeeks: number; requests: number; fin: number; escalated: number; finRate: number | null; finBase: number | null; rated: number; csat: number | null; csatBase: number | null; repeats: number; repeatRate: number | null; repeatBase: number | null; noReply: number; humanOnly: number; replied: number; replyMedian: number | null; paid: number };
   series: Array<{ week: string; n: number }>;
   scope: 'week' | 'window';
   conversations: number;
@@ -148,7 +148,8 @@ export interface Insight {
   level: 'theme' | 'app' | 'language';
   topics: Array<{ id: number; title: string; n: number; nWeek: number }>;
   examples: Array<{ date: string; lang: string; segment: string; snippet: string; intercomUrl: string }>;
-  written: { asking: string; cause: string; nextStep: string; verdict: string; articleUrl: string | null } | null;
+  written: { asking: string; cause: string; nextStep: string; verdict: string; articleUrl: string | null; finGap: string; draft: { title: string; body: string } | null; draftArticle: { id: string; url: string | null } | null } | null;
+  canSaveDraft: boolean;
   feedback: { useful: boolean; reason: string | null } | null;
 }
 
@@ -233,6 +234,8 @@ export const api = {
   insights: (p: { app?: string; week?: string }) => request<InsightFeed>('GET', `/api/insights${qs(p)}`),
   insightConversations: (p: { week: string; key: string; scope: string; page: number }) => request<InsightConversations>('GET', `/api/insights/conversations${qs(p)}`),
   feedback: (body: { week: string; key: string; useful: boolean | null; reason?: string | null }) => request<{ feedback: Insight['feedback'] }>('POST', '/api/insights/feedback', body),
+  saveDraft: (body: { week: string; key: string }) => request<{ article: { id: string; url: string | null }; existing: boolean }>('POST', '/api/insights/draft-article', body),
+  ask: (body: { q: string; app: string }) => request<{ question: string; answer: string; matched: number; facts: string[]; conversations: Array<{ date: string; app: string; lang: string; segment: string; snippet: string; intercomUrl: string }> }>('POST', '/api/ask', body),
   handled: (body: { week: string; key: string; handled: boolean }) => request<{ handled: boolean }>('POST', '/api/insights/handled', body),
   groupList: (p: { app?: string }) => request<GroupList>('GET', `/api/groups${qs(p)}`),
   groupSeries: (query: string) => request<GroupSeries>('GET', `/api/groups/series${query}`),

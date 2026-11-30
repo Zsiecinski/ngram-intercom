@@ -14,6 +14,7 @@ import { ACTIONS, type ActionKey, type InsightData } from './build.js';
 export const MAX_EXCERPTS = 30;
 export const MAX_EXCERPT_CHARS = 600;
 export const MAX_ARTICLE_CHARS = 3500;
+export const MAX_RESOLUTIONS = 6;
 
 export const VERDICTS = ['answers', 'partly', 'does_not_answer', 'no_article'] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -28,6 +29,9 @@ const Output = z.object({
   article_note: z.string(),
   action: z.enum(ACTION_KEYS),
   next_step: z.string(),
+  fin_gap: z.string(),
+  draft_title: z.string(),
+  draft_body: z.string(),
 });
 
 export interface Written {
@@ -38,6 +42,12 @@ export interface Written {
   article: { verdict: Verdict; title: string | null; url: string | null; note: string };
   action: ActionKey;
   nextStep: string;
+  /** What Fin's answer lacked, when Fin and agent replies were available. */
+  finGap: string;
+  /** A draft help article or section, written from the agents' own answers. Needs a human check. */
+  draft: { title: string; body: string } | null;
+  /** Set once the draft was saved to Intercom as an unpublished article. */
+  draftArticle?: { id: string; url: string | null };
   model: string;
   excerpts: number;
   /** Sentences removed because they failed the check. */
@@ -51,6 +61,10 @@ export interface WriteInput {
   facts: string[];
   excerpts: Array<{ lang: string; outcome: string; text: string }>;
   articles: Array<{ title: string; url: string | null; body: string }>;
+  /** For requests a person ended up answering: Fin's last answer and what the agent then said. */
+  resolutions: Array<{ fin: string; agent: string }>;
+  /** Comments merchants left with a low rating. */
+  remarks: string[];
 }
 
 const SYSTEM = `You help a small support team for Shopify apps understand one change in their support inbox.
@@ -65,6 +79,8 @@ Write:
 - article_note: one sentence. For "answers": what in the article answers it. For "partly" or "does_not_answer": what is missing that an article would need to say. Do not use any numbers.
 - action: the single best next move from the allowed list.
 - next_step: one concrete sentence the team could act on this week, consistent with the action. Do not use any numbers.
+- fin_gap: if resolutions are given, one sentence on what the agents told merchants that Fin did not. Otherwise an empty string. Do not use any numbers.
+- draft_title and draft_body: if the agents' answers show a repeatable answer that the help articles lack, write it as a short help article or section a merchant could follow: a title, then at most 220 words in Markdown (short paragraphs, numbered steps where there is an order). Use only what the agents' answers and the existing articles say. Do not invent settings, menu names or steps. If the answers differ case by case, or there are no resolutions, return empty strings.
 
 Rules: never mention a shop, store, person or brand by name. Never quote an excerpt. Never use em dashes. Plain English. No filler: no openers, no emphasis words, nothing that restates the facts. Keep each sentence under 30 words.`;
 
@@ -75,7 +91,11 @@ export function writePayload(input: WriteInput): string {
   const articles = input.articles.length
     ? input.articles.map((a, i) => `--- article ${i}: ${a.title}\n${a.body.slice(0, MAX_ARTICLE_CHARS)}`).join('\n')
     : '(no help articles were found close to these requests)';
-  return `App: ${input.app}\nWorking title: ${input.title}\nKind of change: ${input.tag}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nAllowed actions:\n${actions}\n\nExcerpts:\n${excerpts}\n\nHelp articles:\n${articles}`;
+  const resolutions = input.resolutions.length
+    ? input.resolutions.slice(0, MAX_RESOLUTIONS).map((r, i) => `--- resolution ${i + 1}\nFin said: ${r.fin ? r.fin.replace(/\s+/g, ' ').slice(0, 500) : '(nothing)'}\nAgent said: ${r.agent.replace(/\s+/g, ' ').slice(0, 900)}`).join('\n')
+    : '(none available)';
+  const remarks = input.remarks.length ? `\n\nComments left with low ratings:\n${input.remarks.slice(0, 5).map((r) => `- ${r.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}` : '';
+  return `App: ${input.app}\nWorking title: ${input.title}\nKind of change: ${input.tag}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nAllowed actions:\n${actions}\n\nExcerpts:\n${excerpts}\n\nResolutions (what Fin answered, then what an agent answered):\n${resolutions}${remarks}\n\nHelp articles:\n${articles}`;
 }
 
 const MARKER_RE = /\[(?:EMAIL|PHONE|NAME|TOKEN|URL:[^\]]*)\]/;
@@ -109,7 +129,7 @@ export const claudeWrite: WriteFn = async (input, model) => {
   const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment
   const response = await client.messages.parse({
     model,
-    max_tokens: 4000,
+    max_tokens: 6000,
     system: SYSTEM,
     messages: [{ role: 'user', content: writePayload(input) }],
     output_config: { format: zodOutputFormat(Output) },
@@ -125,12 +145,17 @@ export function finish(raw: z.infer<typeof Output>, input: WriteInput, model: st
   const cause = checkSentences(raw.cause, 1);
   const note = checkSentences(raw.article_note, 1);
   const step = checkSentences(raw.next_step, 1);
+  const gap = checkSentences(raw.fin_gap ?? '', 1);
+  // A draft is kept only when it is clean: no redaction markers, a real title, some substance.
+  const body = (raw.draft_body ?? '').replace(/[\u2014\u2013]/g, ', ').trim().slice(0, 3000);
+  const title = (raw.draft_title ?? '').replace(/[\u2014\u2013]/g, ', ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const draft = input.resolutions.length > 0 && title.length >= 8 && body.length >= 120 && !MARKER_RE.test(body) && !MARKER_RE.test(title) ? { title, body } : null;
   const article = input.articles[raw.article_index];
   const verdict: Verdict = input.articles.length === 0 ? 'no_article' : !article && raw.article_verdict !== 'no_article' ? 'does_not_answer' : raw.article_verdict;
   return {
     asking: asking.text, cause: cause.text,
     article: { verdict, title: article?.title ?? null, url: article?.url ?? null, note: note.text },
-    action: raw.action, nextStep: step.text, model, excerpts: Math.min(input.excerpts.length, MAX_EXCERPTS),
+    action: raw.action, nextStep: step.text, finGap: gap.text, draft, model, excerpts: Math.min(input.excerpts.length, MAX_EXCERPTS),
     dropped: asking.dropped + cause.dropped + note.dropped + step.dropped,
   };
 }
@@ -156,6 +181,8 @@ export async function enrichInsights(db: Db, week: string, opts: { write: WriteF
   const firstText = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 1');
   const conv = db.prepare("SELECT COALESCE(language, 'und') AS lang, segment, topic_sim AS sim FROM conversations WHERE id = ?");
   const body = db.prepare('SELECT body FROM articles WHERE url = ?');
+  const replies = db.prepare('SELECT author, text FROM replies WHERE conversation_id = ? ORDER BY seq');
+  const remark = db.prepare('SELECT x.rating_remark AS remark FROM conv_extra x JOIN conversations c ON c.id = x.conversation_id WHERE c.id = ? AND c.rating <= 3 AND x.rating_remark IS NOT NULL');
   const cacheGet = db.prepare('SELECT data_json FROM insight_texts WHERE cache_key = ?');
   const cachePut = db.prepare('INSERT INTO insight_texts (cache_key, data_json, created_at) VALUES (?, ?, ?) ON CONFLICT (cache_key) DO UPDATE SET data_json = excluded.data_json, created_at = excluded.created_at');
   const save = db.prepare('UPDATE insights SET data_json = ?, action = ? WHERE id = ?');
@@ -178,7 +205,21 @@ export async function enrichInsights(db: Db, week: string, opts: { write: WriteF
     const articles = d.gap.articles
       .map((a) => ({ title: a.title, url: a.url, body: ((a.url ? (body.get(a.url) as { body: string | null } | undefined)?.body : null) ?? '').trim() }))
       .filter((a) => a.body.length > 40);
-    const input: WriteInput = { app: appNames.get(row.app_key) ?? row.app_key, title: row.title, tag: d.tag, facts: [d.what, d.handling.text, ...d.why], excerpts, articles };
+    // What Fin said last and what the agent then said, for requests a person answered.
+    const resolutions: WriteInput['resolutions'] = [];
+    const remarks: string[] = [];
+    for (const id of [...ids].reverse()) {
+      const r = remark.get(id) as { remark: string } | undefined;
+      if (r && remarks.length < 5) remarks.push(r.remark);
+      if (resolutions.length >= MAX_RESOLUTIONS) continue;
+      const list = replies.all(id) as Array<{ author: string; text: string }>;
+      const firstAgent = list.findIndex((x) => x.author === 'admin');
+      if (firstAgent < 0) continue;
+      const agent = list.filter((x) => x.author === 'admin').map((x) => x.text).join(' / ');
+      if (agent.length < 60) continue;
+      resolutions.push({ fin: [...list.slice(0, firstAgent)].reverse().find((x) => x.author === 'fin')?.text ?? '', agent });
+    }
+    const input: WriteInput = { app: appNames.get(row.app_key) ?? row.app_key, title: row.title, tag: d.tag, facts: [d.what, d.handling.text, ...d.why], excerpts, articles, resolutions, remarks };
     const payload = writePayload(input);
     const key = createHash('sha256').update(`${opts.model}\n${payload}`).digest('hex');
     let written: Written | null = null;
@@ -326,3 +367,43 @@ export async function enrichBriefs(db: Db, week: string, opts: { write: BriefFn;
   }
   return result;
 }
+
+// ---- ask a question ---------------------------------------------------------------
+
+const AskOut = z.object({ answer: z.string(), used: z.array(z.number().int()) });
+
+const ASK_SYSTEM = `You answer a question about a support inbox for Shopify apps, using only the facts and the redacted request excerpts given.
+
+Rules:
+- Answer in at most 5 short sentences. Say what merchants are asking or reporting, grouped if there are distinct kinds.
+- Use only numbers that appear in the facts, exactly as given.
+- If the excerpts do not answer the question, say so in one sentence.
+- used: the indices of the excerpts your answer rests on, most relevant first, at most 8.
+- Never mention a shop, store or person by name. Never quote an excerpt. Never use em dashes. No filler.`;
+
+export interface AskInput {
+  question: string;
+  facts: string[];
+  excerpts: Array<{ app: string; date: string; lang: string; outcome: string; text: string }>;
+}
+
+export function askPayload(input: AskInput): string {
+  return `Question: ${input.question}\n\nFacts:\n${input.facts.map((f) => `- ${f}`).join('\n')}\n\nExcerpts:\n${input.excerpts.slice(0, MAX_EXCERPTS).map((e, i) => `[${i}] (${e.app}, ${e.date}, ${e.lang}, ${e.outcome}) ${e.text.replace(/\s+/g, ' ').slice(0, MAX_EXCERPT_CHARS)}`).join('\n')}`;
+}
+
+export type AskFn = (input: AskInput, model: string) => Promise<{ answer: string; used: number[] } | null>;
+
+export const claudeAsk: AskFn = async (input, model) => {
+  const client = new Anthropic();
+  const response = await client.messages.parse({ model, max_tokens: 2000, system: ASK_SYSTEM, messages: [{ role: 'user', content: askPayload(input) }], output_config: { format: zodOutputFormat(AskOut) } });
+  if (response.stop_reason === 'refusal' || !response.parsed_output) return null;
+  return response.parsed_output;
+};
+
+/** The answer with any sentence removed whose numbers are not in the facts. */
+export function checkAnswer(answer: string, input: AskInput): string {
+  const sentences = answer.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
+  return checkBullets(sentences, askPayload({ ...input, excerpts: [] })).bullets.join(' ');
+}
+
+export const OUTCOME_NAMES = OUTCOMES;

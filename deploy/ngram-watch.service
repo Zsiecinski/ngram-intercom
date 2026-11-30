@@ -1,0 +1,22 @@
+[Unit]
+Description=ngram-intercom hourly sync and spike alert
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ngram
+Group=ngram
+WorkingDirectory=/opt/ngram-intercom
+EnvironmentFile=/etc/ngram-intercom/ngram.env
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/ngram-intercom
+ExecStart=/usr/bin/node dist/cli.js watch
+TimeoutStartSec=30min
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ngram-intercom

@@ -88,6 +88,10 @@ export interface Conv {
   topic: number | null;
   /** Null when the request has no topic or its topic has no subject. */
   theme: number | null;
+  /** The shop's plan for this app, when Intercom has one on record. */
+  plan?: string | null;
+  /** Seconds from the merchant's first message to the first reply by a person. */
+  humanSecs?: number | null;
 }
 
 export function shiftWeek(week: string, weeks: number): string {
@@ -125,12 +129,20 @@ export interface Measure {
   bad: number;
   repeats: number;
   langs: Array<{ lang: string; n: number }>;
+  /** Requests from shops with a paid plan on record, and the plans, largest first. */
+  paid: number;
+  plans: Array<{ plan: string; n: number }>;
+  /** Median seconds until a person first replied, over the requests a person replied to. */
+  replyMedian: number | null;
+  replied: number;
 }
 
 export function measure(convs: Conv[], repeatIds: ReadonlySet<string> = new Set()): Measure {
   const shops = new Map<string, number>();
   const langs = new Map<string, number>();
-  const m: Measure = { n: convs.length, shops: 0, topShop: 0, fin: 0, escalated: 0, finResolved: 0, humanOnly: 0, noReply: 0, rated: 0, ratingSum: 0, bad: 0, repeats: 0, langs: [] };
+  const m: Measure = { n: convs.length, shops: 0, topShop: 0, fin: 0, escalated: 0, finResolved: 0, humanOnly: 0, noReply: 0, rated: 0, ratingSum: 0, bad: 0, repeats: 0, langs: [], paid: 0, plans: [], replyMedian: null, replied: 0 };
+  const plans = new Map<string, number>();
+  const waits: number[] = [];
   for (const c of convs) {
     const shop = c.shop ?? `c:${c.contact ?? c.id}`;
     shops.set(shop, (shops.get(shop) ?? 0) + 1);
@@ -146,7 +158,17 @@ export function measure(convs: Conv[], repeatIds: ReadonlySet<string> = new Set(
       if (c.rating <= 2) m.bad += 1;
     }
     if (repeatIds.has(c.id)) m.repeats += 1;
+    if (c.plan && !/free/i.test(c.plan)) {
+      m.paid += 1;
+      const name = c.plan.replace(/\s*\((?:monthly|annually|Active|Old)\)/gi, '').replace(/\s+(Subscription|Plan)\b.*$/i, '').trim() || c.plan;
+      plans.set(name, (plans.get(name) ?? 0) + 1);
+    }
+    if (typeof c.humanSecs === 'number' && c.humanSecs >= 0) waits.push(c.humanSecs);
   }
+  m.plans = [...plans].map(([plan, n]) => ({ plan, n })).sort((a, b) => b.n - a.n).slice(0, 4);
+  waits.sort((a, b) => a - b);
+  m.replied = waits.length;
+  m.replyMedian = waits.length ? waits[Math.floor((waits.length - 1) / 2)]! : null;
   m.shops = shops.size;
   m.topShop = Math.max(0, ...shops.values());
   m.langs = [...langs].map(([lang, n]) => ({ lang, n })).sort((a, b) => b.n - a.n);
@@ -188,7 +210,7 @@ export interface GroupNumbers {
   expected: number;
   baseShare: number;
   appWeek: number;
-  appBase: { fin: number; escalated: number; rated: number; ratingSum: number; themed: number; repeats: number };
+  appBase: { fin: number; escalated: number; rated: number; ratingSum: number; themed: number; repeats: number; replyMedian: number | null; paidShare: number | null };
 }
 
 export interface Candidate {
@@ -279,7 +301,7 @@ export function detect(convs: Conv[], week: string, p: InsightParams, topicFirst
     const baseConvs = mine.filter((c) => baseSet.has(c.week));
     const windowConvs = mine.filter((c) => windowSet.has(c.week));
     const hBase = measure(mine.filter((c) => hBaseSet.has(c.week)), repeats);
-    const appBase = { fin: hBase.fin, escalated: hBase.escalated, rated: hBase.rated, ratingSum: hBase.ratingSum, themed: mine.filter((c) => hBaseSet.has(c.week) && c.theme !== null).length, repeats: hBase.repeats };
+    const appBase = { fin: hBase.fin, escalated: hBase.escalated, rated: hBase.rated, ratingSum: hBase.ratingSum, themed: mine.filter((c) => hBaseSet.has(c.week) && c.theme !== null).length, repeats: hBase.repeats, replyMedian: hBase.replyMedian, paidShare: hBase.n ? hBase.paid / hBase.n : null };
     const perWeek = (list: Conv[]) => [...w.base, week].map((wk) => ({ week: wk, n: list.filter((c) => c.week === wk).length }));
     const appSeries = perWeek(mine);
     const appBaseTotal = baseConvs.length;

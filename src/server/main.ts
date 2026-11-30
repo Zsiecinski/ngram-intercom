@@ -3,6 +3,9 @@ import { loadConfig } from '../config.js';
 import { dbPath, openDb } from '../db/schema.js';
 import { loadAppsConfig, syncAppsToDb } from '../ingest/apps.js';
 import { wordListsByLanguage } from '../ingest/ngrams.js';
+import { claudeAsk } from '../insights/write.js';
+import { IntercomClient } from '../intercom/client.js';
+import { loadClassifierConfig } from '../movers/classify.js';
 import { buildApp } from './app.js';
 import { insightsRoutes } from './insights-routes.js';
 import { meaningRoutes } from './meaning-routes.js';
@@ -15,8 +18,19 @@ async function main(): Promise<void> {
   if (!config.intercomAppId) throw new Error('INTERCOM_APP_ID is not set');
   const db = openDb(dbPath(config.dataDir));
   syncAppsToDb(db, loadAppsConfig('config/apps.json'));
+  // Optional abilities: saving draft articles needs the Intercom token, asking needs redacted_text mode.
+  let authorId: string | null = null;
+  const client = config.intercomToken ? new IntercomClient({ baseUrl: config.intercomBaseUrl, token: config.intercomToken, rps: 2, concurrency: 1 }) : null;
+  const createDraftArticle = client
+    ? async (title: string, html: string) => {
+        authorId ??= String((await client.me()).id);
+        const res = await client.request<{ id: string | number; url?: string | null }>('POST', '/articles', { body: { title, body: html, author_id: Number(authorId), state: 'draft' } });
+        return { id: String(res.id), url: res.url ?? null };
+      }
+    : undefined;
+  const ask = config.insightMode === 'redacted_text' && config.anthropicApiKey ? { fn: claudeAsk, model: loadClassifierConfig().model } : undefined;
   const app = buildApp(
-    { db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: wordListsByLanguage('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
+    { createDraftArticle, ask, db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: wordListsByLanguage('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
     [moversRoutes, reviewRoutes, insightsRoutes(), meaningRoutes(config.dataDir)],
   );
   const close = async () => {
