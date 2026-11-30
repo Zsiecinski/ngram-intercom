@@ -66,7 +66,7 @@ Write:
 - action: the single best next move from the allowed list.
 - next_step: one concrete sentence the team could act on this week, consistent with the action. Do not use any numbers.
 
-Rules: never mention a shop, store, person or brand by name. Never quote an excerpt. Never use em dashes. Plain English, no hedging filler.`;
+Rules: never mention a shop, store, person or brand by name. Never quote an excerpt. Never use em dashes. Plain English. No filler: no openers, no emphasis words, nothing that restates the facts. Keep each sentence under 30 words.`;
 
 /** The exact text sent for one insight. Exposed so tests and reviews can inspect it. */
 export function writePayload(input: WriteInput): string {
@@ -232,6 +232,8 @@ Rules:
 - Lead with what matters most to act on, not with the totals. One bullet may give the overall volume.
 - Each bullet is one sentence of at most 30 words, plain English, and says what happened and, where there is one, what to do.
 - Use only numbers that appear in the facts, exactly as given. Do not compute new numbers.
+- When a count covers several weeks, say so in the bullet (for example "over 4 weeks"). Never present a multi-week total as this week's number.
+- No filler: no openers, no adjectives for emphasis, no restating the obvious. Every word carries information.
 - Never mention a shop, store or person by name. Never use em dashes. No headings, no bold.`;
 
 export interface BriefInput {

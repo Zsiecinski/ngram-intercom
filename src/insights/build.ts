@@ -155,6 +155,8 @@ export function eventsFor(db: Db, week: string, app: string | null): EventNote[]
 function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightParams): string {
   const { week, window, expected, appWeek, appBase } = c.numbers;
   const w = p.handlingWeeks;
+  // A 4-week total reads like a weekly number unless the weekly rate is next to it.
+  const perWeek = `About ${one(window.n / w)} requests a week.`;
   switch (kind) {
     case 'rising':
       return `${plural(week.n, 'request')} from ${plural(week.shops, 'shop')} this week. The ${p.baselineWeeks} weeks before point to about ${one(expected)}.`;
@@ -163,11 +165,11 @@ function signalText(kind: SignalKind, c: Candidate, appName: string, p: InsightP
     case 'falling':
       return `${plural(week.n, 'request')} this week, where the ${p.baselineWeeks} weeks before point to about ${one(expected)}.`;
     case 'fin_escalation':
-      return `Fin handed ${window.escalated} of ${window.fin} of these to a person over the last ${w} weeks (${pct(window.escalated / window.fin)}). Across ${appName} it is ${pct(appBase.escalated / Math.max(1, appBase.fin))}.`;
+      return `Over the last ${w} weeks Fin handed ${window.escalated} of ${window.fin} of these to a person (${pct(window.escalated / window.fin)}). Across ${appName} it is ${pct(appBase.escalated / Math.max(1, appBase.fin))}. ${perWeek}`;
     case 'low_csat':
-      return `${plural(window.rated, 'rating')} over the last ${w} weeks average ${one(window.ratingSum / window.rated)} out of 5, and ${window.bad} ${window.bad === 1 ? 'was' : 'were'} 1 or 2. Across ${appName} the average is ${one(appBase.ratingSum / Math.max(1, appBase.rated))}.`;
+      return `Over the last ${w} weeks ${plural(window.rated, 'rating')} average ${one(window.ratingSum / window.rated)} out of 5, and ${window.bad} ${window.bad === 1 ? 'was' : 'were'} 1 or 2. Across ${appName} the average is ${one(appBase.ratingSum / Math.max(1, appBase.rated))}. ${perWeek}`;
     case 'repeat_contact':
-      return `${window.repeats} of ${window.n} requests over the last ${w} weeks came from a merchant who had written about the same thing within ${p.repeatDays} days (${pct(window.repeats / window.n)}). Across ${appName} it is ${pct(appBase.repeats / Math.max(1, appBase.themed))}.`;
+      return `Over the last ${w} weeks ${window.repeats} of ${window.n} requests came from a merchant who had written about the same thing within ${p.repeatDays} days (${pct(window.repeats / window.n)}). Across ${appName} it is ${pct(appBase.repeats / Math.max(1, appBase.themed))}. ${perWeek}`;
     case 'app_volume': {
       const change = expected > 0 ? (week.n - expected) / expected : 0;
       return `${plural(week.n, 'merchant request')} from ${plural(week.shops, 'shop')} this week, ${pct(Math.abs(change))} ${change >= 0 ? 'above' : 'below'} the ${p.baselineWeeks}-week average of ${one(expected)}.`;

@@ -180,7 +180,7 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
       e.preventDefault();
       shell.go(chartHref);
     });
-    const convs = h('button', { class: 'btn', 'data-testid': 'insight-conversations' }, i.conversations === 1 ? '1 conversation' : `${num(i.conversations)} conversations`);
+    const convs = h('button', { class: 'btn', 'data-testid': 'insight-conversations' }, `${i.conversations === 1 ? '1 conversation' : `${num(i.conversations)} conversations`}${i.scope === 'window' ? `, ${i.numbers.windowWeeks} weeks` : ''}`);
     convs.addEventListener('click', () => openConversations(i));
     el.append(h('div', { class: 'insight-actions' }, chart, convs, useful, notUseful, reasons, note));
     return el;
