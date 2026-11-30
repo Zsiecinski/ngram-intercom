@@ -1,0 +1,34 @@
+{
+  "name": "ngram-intercom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ngram viewer and movers feed for merchant messages in Intercom",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "tsx watch src/server/main.ts",
+    "start": "node dist/server/main.js",
+    "build": "tsc -p tsconfig.build.json && npm run build:web --if-present",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "sync:backfill": "tsx src/cli.ts sync:backfill",
+    "sync:incremental": "tsx src/cli.ts sync:incremental",
+    "discover": "tsx src/cli.ts discover",
+    "remap": "tsx src/cli.ts remap",
+    "movers": "tsx src/cli.ts movers",
+    "backup": "tsx src/cli.ts backup"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}
