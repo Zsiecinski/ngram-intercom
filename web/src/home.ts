@@ -70,9 +70,28 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   body.append(brief);
 
   // ---- ask a question ----
-  const askInput = h('input', { type: 'text', placeholder: 'Ask about the last 90 days, for example: what do merchants say about refunds?', 'aria-label': 'Ask a question', maxLength: 300 });
+  const askInput = h('input', { type: 'text', placeholder: 'Ask, for example: what do merchants say about refunds? Or: in the last 180 days, translations', 'aria-label': 'Ask a question', maxLength: 300 });
   const askOut = h('div', { class: 'ask-out', hidden: true });
-  const askForm = h('form', { class: 'ask', 'data-testid': 'ask' }, askInput, h('button', { class: 'btn primary', type: 'submit' }, 'Ask'));
+  // How far back to look. A range written in the question ("in the last 180 days") wins over this.
+  const askDays = h('select', { 'aria-label': 'How far back to look', 'data-testid': 'ask-days', title: 'How far back to look. You can also write it in the question: in the last 180 days ...' }) as HTMLSelectElement;
+  const dayLabel = (d: number) => (d === 365 ? '1 year' : d === 730 ? '2 years' : `${d} days`);
+  const addRange = (d: number) => askDays.append(h('option', { value: String(d) }, `Last ${dayLabel(d)}`));
+  for (const d of [30, 90, 180, 365, 730]) addRange(d);
+  let savedDays = '90';
+  try {
+    savedDays = localStorage.getItem('ngram.askDays') ?? '90';
+  } catch {
+    /* storage blocked: use the default */
+  }
+  askDays.value = [...askDays.options].some((o) => o.value === savedDays) ? savedDays : '90';
+  askDays.addEventListener('change', () => {
+    try {
+      localStorage.setItem('ngram.askDays', askDays.value);
+    } catch {
+      /* storage blocked */
+    }
+  });
+  const askForm = h('form', { class: 'ask', 'data-testid': 'ask' }, askInput, askDays, h('button', { class: 'btn primary', type: 'submit' }, 'Ask'));
   askForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const q = askInput.value.trim();
@@ -81,8 +100,13 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
     clear(askOut);
     askOut.append(h('div', { class: 'muted' }, 'Reading the matching requests...'));
     try {
-      const res = await api.ask({ q, app: feed.app });
+      const res = await api.ask({ q, app: feed.app, days: Number(askDays.value) });
       clear(askOut);
+      // Show the range that was really used when the question named its own.
+      if (String(res.days) !== askDays.value) {
+        if (![...askDays.options].some((o) => o.value === String(res.days))) addRange(res.days);
+        askDays.value = String(res.days);
+      }
       askOut.append(h('p', { class: 'asking' }, res.answer), h('div', { class: 'muted small' }, res.facts.join(' ')));
       if (res.conversations.length > 0) {
         const list = h('details', { class: 'examples' }, h('summary', {}, `${res.conversations.length} of the ${num(res.matched)} matching requests`));

@@ -8,6 +8,7 @@ import { createLocalEmbedder, DEFAULT_MODEL, type Embedder, fromInt8 } from '../
 import { bufferToF32, corpusMeans } from '../topics/store.js';
 import { checkAnswer, OUTCOME_NAMES } from '../insights/write.js';
 import { HttpError, type RouteModule } from './app.js';
+import { askRange } from './ask-range.js';
 
 type Query = Record<string, string | undefined>;
 
@@ -117,10 +118,13 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const b = (req.body ?? {}) as Record<string, unknown>;
       const ask = ctx.deps.ask;
       if (!ask) throw new HttpError(409, 'Asking questions needs INSIGHT_MODE=redacted_text and an API key on the server');
-      const days = 90;
+      const asked = String(b.q ?? '');
+      const { days, topic } = askRange(asked, b.days);
       const to = new Date(ctx.now() * 1000).toISOString().slice(0, 10);
       const from = new Date((ctx.now() - days * 86400) * 1000).toISOString().slice(0, 10);
-      const { text, query, inScope, matches } = await scored({ q: String(b.q ?? ''), apps: b.app && b.app !== 'all' ? String(b.app) : '', from, to });
+      const { text, query, inScope, matches } = await scored({ q: topic, apps: b.app && b.app !== 'all' ? String(b.app) : '', from, to });
+      // Matching uses the subject alone; the answer is written to the question as it was asked.
+      const question = asked.trim().slice(0, 300) || text;
       // A question is a full sentence, so it sits further from any one request than a short
       // phrase does. The cut-off follows the best match instead of a fixed number.
       const all = inScope.map((x) => ({ x, s: dot(query, x.vec) }));
@@ -139,13 +143,13 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
         ...[...byApp].sort((a, c) => c[1] - a[1]).slice(0, 5).map(([k, n]) => `${names.get(k) ?? k}: ${n} request${n === 1 ? "" : "s"}.`),
         `Fin handed ${handed} of the ${hits.length} to a person.`,
       ];
-      if (hits.length === 0) return { question: text, answer: 'Nothing in the last 90 days matches that question.', matched: 0, facts: [], conversations: [] };
-      const input = { question: text, facts, excerpts: top.map((t) => ({ app: names.get(t.h.x.app) ?? t.h.x.app, date: t.h.x.day, lang: t.m.lang, outcome: OUTCOME_NAMES[t.m.segment] ?? t.m.segment, text: t.text })) };
+      if (hits.length === 0) return { question, answer: `Nothing in the last ${days} days matches that question.`, matched: 0, days, facts: [], conversations: [] };
+      const input = { question, facts, excerpts: top.map((t) => ({ app: names.get(t.h.x.app) ?? t.h.x.app, date: t.h.x.day, lang: t.m.lang, outcome: OUTCOME_NAMES[t.m.segment] ?? t.m.segment, text: t.text })) };
       const raw = await ask.fn(input, ask.model);
       const answer = raw ? checkAnswer(raw.answer, input) : '';
       const order = [...new Set([...(raw?.used ?? []).filter((i) => i >= 0 && i < top.length), ...top.map((_, i) => i)])].slice(0, 10);
       return {
-        question: text, answer: answer || 'No answer could be written from these requests. The closest ones are listed below.', matched: hits.length, facts,
+        question, answer: answer || 'No answer could be written from these requests. The closest ones are listed below.', matched: hits.length, days, facts,
         conversations: order.map((i) => ({ date: top[i]!.h.x.day, app: top[i]!.h.x.app, lang: top[i]!.m.lang, segment: top[i]!.m.segment, snippet: top[i]!.text.replace(/\s*\n\s*/g, ' / ').slice(0, 280), intercomUrl: ctx.intercomUrl(top[i]!.h.x.id) })),
       };
     });

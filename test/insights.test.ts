@@ -7,6 +7,7 @@ import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/top
 import { checkBullets, checkSentences, enrichBriefs, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
 import { buildApp } from '../src/server/app.js';
 import { insightsRoutes } from '../src/server/insights-routes.js';
+import { askRange } from '../src/server/ask-range.js';
 import { briefMail, failureMail } from '../src/notify.js';
 import { lists } from './fixtures.js';
 import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
@@ -27,6 +28,28 @@ function background(): Conv[] {
   }
   return [...new Map(out.map((c) => [c.id, c])).values()];
 }
+
+describe('ask range', () => {
+  it('defaults to 90 days, takes a number from the page, and lets the question override both', () => {
+    expect(askRange('what do merchants say about refunds?', undefined)).toEqual({ days: 90, topic: 'what do merchants say about refunds?', fromQuestion: false });
+    expect(askRange('translations', 180)).toMatchObject({ days: 180, topic: 'translations' });
+    expect(askRange('in the last 180 days translations', 30)).toEqual({ days: 180, topic: 'translations', fromQuestion: true });
+    expect(askRange('refund complaints over the past 6 months', undefined)).toMatchObject({ days: 180, topic: 'refund complaints' });
+    expect(askRange('What changed about CSV export in the last two weeks?', undefined)).toMatchObject({ days: 14, topic: 'What changed about CSV export ?' });
+    expect(askRange('size chart not showing, last year', undefined)).toMatchObject({ days: 365, topic: 'size chart not showing,' });
+    expect(askRange('last month: billing', undefined)).toMatchObject({ days: 30, topic: 'billing' });
+  });
+
+  it('keeps the range inside 7 days to 2 years and ignores junk', () => {
+    expect(askRange('refunds in the last 2 days', undefined).days).toBe(7);
+    expect(askRange('refunds in the last 10 years', undefined).days).toBe(730);
+    expect(askRange('refunds', 'abc').days).toBe(90);
+    expect(askRange('refunds', -5).days).toBe(90);
+    expect(askRange('refunds', 100000).days).toBe(730);
+    expect(askRange('last 90 days', undefined)).toMatchObject({ days: 90, topic: 'last 90 days' });
+    expect(askRange('the last message I sent was ignored', undefined)).toMatchObject({ days: 90, fromQuestion: false });
+  });
+});
 
 describe('statistics', () => {
   it('computes exact binomial tails', () => {
