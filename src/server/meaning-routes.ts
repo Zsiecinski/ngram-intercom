@@ -8,7 +8,7 @@ import { createLocalEmbedder, DEFAULT_MODEL, type Embedder, fromInt8 } from '../
 import { bufferToF32, corpusMeans } from '../topics/store.js';
 import { checkAnswer, OUTCOME_NAMES } from '../insights/write.js';
 import { HttpError, type RouteModule } from './app.js';
-import { askFloor, askRange } from './ask-range.js';
+import { ASK_MAX_DAYS, askFloor, askRange } from './ask-range.js';
 
 type Query = Record<string, string | undefined>;
 
@@ -122,14 +122,16 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const { days, topic } = askRange(asked, b.days);
       const to = new Date(ctx.now() * 1000).toISOString().slice(0, 10);
       const from = new Date((ctx.now() - days * 86400) * 1000).toISOString().slice(0, 10);
-      const { text, query, inScope, matches } = await scored({ q: topic, apps: b.app && b.app !== 'all' ? String(b.app) : '', from, to });
+      const widest = new Date((ctx.now() - ASK_MAX_DAYS * 86400) * 1000).toISOString().slice(0, 10);
+      const { text, query, inScope, matches } = await scored({ q: topic, apps: b.app && b.app !== 'all' ? String(b.app) : '', from: widest, to });
       // Matching uses the subject alone; the answer is written to the question as it was asked.
       const question = asked.trim().slice(0, 300) || text;
-      // A question is a full sentence, so it sits further from any one request than a short
-      // phrase does. The cut-off follows the best match instead of a fixed number.
-      const all = inScope.map((x) => ({ x, s: dot(query, x.vec) }));
-      const floor = askFloor(all.map((h) => h.s));
-      const hits = all.filter((h) => h.s >= floor || matches(h.x) !== null).sort((a, c) => c.s - a.s);
+      // The cut-off is worked out over the longest period a question may cover, then applied to
+      // the period asked for. Every period therefore uses the same bar, and a longer one can
+      // never return fewer requests than a shorter one.
+      const scoredAll = inScope.map((x) => ({ x, s: dot(query, x.vec) }));
+      const floor = askFloor(scoredAll.map((h) => h.s));
+      const hits = scoredAll.filter((h) => h.x.day >= from && (h.s >= floor || matches(h.x) !== null)).sort((a, c) => c.s - a.s);
       const names = new Map((db.prepare('SELECT key, name FROM apps').all() as Array<{ key: string; name: string }>).map((a) => [a.key, a.name]));
       const first = db.prepare('SELECT text FROM messages WHERE conversation_id = ? AND is_dup = 0 ORDER BY seq LIMIT 1');
       const meta = db.prepare("SELECT segment, COALESCE(language, 'und') AS lang FROM conversations WHERE id = ?");

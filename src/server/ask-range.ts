@@ -37,13 +37,14 @@ export function askRange(question: string, requested: unknown): AskRange {
 /**
  * Similarity a request needs to count as a match for a question. It follows the closest matches
  * rather than a fixed number, because a full sentence sits further from any one request than a
- * short phrase does. The anchor is the average of the five closest, not the single closest: one
- * request that nearly repeats the question would otherwise lift the cut-off above every other
- * match, so that a longer period returned fewer requests than a shorter one.
+ * short phrase does. The anchor is the middle of the ten closest, not the single closest: a few
+ * requests that nearly repeat the question (a one-word message for a one-word question) would
+ * otherwise lift the cut-off above every other match.
  */
-export function askFloor(scores: number[], margin = 0.12, min = 0.25, anchorSize = 5): number {
+export function askFloor(scores: number[], margin = 0.12, min = 0.25, anchorSize = 10): number {
   const top = [...scores].sort((a, b) => b - a).slice(0, anchorSize);
   if (top.length === 0) return min;
-  const anchor = top.reduce((a, b) => a + b, 0) / top.length;
+  const mid = Math.floor(top.length / 2);
+  const anchor = top.length % 2 ? top[mid]! : (top[mid - 1]! + top[mid]!) / 2;
   return Math.max(min, anchor - margin);
 }
