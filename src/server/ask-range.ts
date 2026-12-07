@@ -33,3 +33,17 @@ export function askRange(question: string, requested: unknown): AskRange {
   // "last 90 days" alone names no subject: match on the whole question then.
   return { days, topic: topic.length >= 3 ? topic : question.trim(), fromQuestion: true };
 }
+
+/**
+ * Similarity a request needs to count as a match for a question. It follows the closest matches
+ * rather than a fixed number, because a full sentence sits further from any one request than a
+ * short phrase does. The anchor is the average of the five closest, not the single closest: one
+ * request that nearly repeats the question would otherwise lift the cut-off above every other
+ * match, so that a longer period returned fewer requests than a shorter one.
+ */
+export function askFloor(scores: number[], margin = 0.12, min = 0.25, anchorSize = 5): number {
+  const top = [...scores].sort((a, b) => b - a).slice(0, anchorSize);
+  if (top.length === 0) return min;
+  const anchor = top.reduce((a, b) => a + b, 0) / top.length;
+  return Math.max(min, anchor - margin);
+}
