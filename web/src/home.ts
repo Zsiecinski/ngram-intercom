@@ -76,7 +76,7 @@ export async function renderHome(shell: Shell, params: URLSearchParams): Promise
   const askDays = h('select', { 'aria-label': 'How far back to look', 'data-testid': 'ask-days', title: 'How far back to look. You can also write it in the question: in the last 180 days ...' }) as HTMLSelectElement;
   const dayLabel = (d: number) => (d === 365 ? '1 year' : d === 730 ? '2 years' : `${d} days`);
   const addRange = (d: number) => askDays.append(h('option', { value: String(d) }, `Last ${dayLabel(d)}`));
-  for (const d of [30, 90, 180, 365, 730]) addRange(d);
+  for (const d of [30, 90, 180, 365]) addRange(d);
   let savedDays = '90';
   try {
     savedDays = localStorage.getItem('ngram.askDays') ?? '90';

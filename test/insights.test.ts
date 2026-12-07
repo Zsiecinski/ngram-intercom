@@ -7,7 +7,7 @@ import { groupTopics, noiseFromTitle, noiseLine, themePayload } from '../src/top
 import { checkBullets, checkSentences, enrichBriefs, enrichInsights, finish, MAX_EXCERPT_CHARS, MAX_EXCERPTS, type WriteInput, writePayload } from '../src/insights/write.js';
 import { buildApp } from '../src/server/app.js';
 import { insightsRoutes } from '../src/server/insights-routes.js';
-import { askRange } from '../src/server/ask-range.js';
+import { askFloor, askRange } from '../src/server/ask-range.js';
 import { briefMail, failureMail } from '../src/notify.js';
 import { lists } from './fixtures.js';
 import { DEMO_NOW, DEMO_WEEK, seedDemo, seedDemoTopics } from './demo-seed.js';
@@ -38,6 +38,15 @@ describe('ask range', () => {
     expect(askRange('What changed about CSV export in the last two weeks?', undefined)).toMatchObject({ days: 14, topic: 'What changed about CSV export ?' });
     expect(askRange('size chart not showing, last year', undefined)).toMatchObject({ days: 365, topic: 'size chart not showing,' });
     expect(askRange('last month: billing', undefined)).toMatchObject({ days: 30, topic: 'billing' });
+  });
+
+  it('sets the match cut-off from the middle of the closest matches, not from one near-copy of the question', () => {
+    const usual = [0.46, 0.43, 0.41, 0.41, 0.4, 0.4, 0.4, 0.39, 0.38, 0.38, 0.3, 0.2];
+    expect(askFloor(usual)).toBeCloseTo(0.28, 5);
+    // Two requests that nearly repeat the question do not move the bar much.
+    expect(askFloor([0.78, 0.775, ...usual])).toBeCloseTo(0.29, 5);
+    expect(askFloor([])).toBe(0.25);
+    expect(askFloor([0.3, 0.2])).toBe(0.25);
   });
 
   it('keeps the range inside 7 days to 2 years and ignores junk', () => {

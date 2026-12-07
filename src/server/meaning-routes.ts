@@ -150,7 +150,7 @@ export function meaningRoutes(dataDir: string, makeEmbedder: (dir: string) => Pr
       const answer = raw ? checkAnswer(raw.answer, input) : '';
       const order = [...new Set([...(raw?.used ?? []).filter((i) => i >= 0 && i < top.length), ...top.map((_, i) => i)])].slice(0, 10);
       return {
-        question, answer: answer || 'No answer could be written from these requests. The closest ones are listed below.', matched: hits.length, days, facts, floor: Number(floor.toFixed(3)), top: hits.slice(0, 12).map((h) => Number(h.s.toFixed(3))),
+        question, answer: answer || 'No answer could be written from these requests. The closest ones are listed below.', matched: hits.length, days, facts,
         conversations: order.map((i) => ({ date: top[i]!.h.x.day, app: top[i]!.h.x.app, lang: top[i]!.m.lang, segment: top[i]!.m.segment, snippet: top[i]!.text.replace(/\s*\n\s*/g, ' / ').slice(0, 280), intercomUrl: ctx.intercomUrl(top[i]!.h.x.id) })),
       };
     });
