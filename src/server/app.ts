@@ -306,7 +306,8 @@ export function buildApp(deps: AppDeps, modules: RouteModule[] = []): FastifyIns
     const plain: ParseContext = { apps: new Set(), groups: new Map() };
     for (const term of terms) {
       if (/[,#]/.test(term) || / \/ /.test(term)) throw new HttpError(400, `"${term}" is not a single phrase`);
-      parseQuery(term, plain);
+      const parsed = parseQuery(term, plain).series[0];
+      if (parsed?.kind === 'terms' && parsed.expr.all.length > 1) throw new HttpError(400, `"${term}" uses "&". A group member is one phrase; use & in the query instead`);
     }
     db.prepare('INSERT INTO term_groups (name, terms_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET terms_json = excluded.terms_json, updated_at = excluded.updated_at').run(name, JSON.stringify(terms), ctx.now());
     ctx.clearCache();

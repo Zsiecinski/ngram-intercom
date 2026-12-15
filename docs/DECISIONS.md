@@ -114,6 +114,10 @@ Choices made without asking, newest last. Each entry: what, why.
   denominators, k buckets each side) and is a plain mean for counts. A thin week cannot swing the
   line. The unsmoothed value is returned next to it.
 - **A ratio series `a / b`** is matches of a over matches of b in the same bucket, null when b is 0.
+- **`a & b` is AND per conversation** (2026-12-15, at Zach's request): one FTS5 subquery per side,
+  so the sides may sit in different merchant messages of the same conversation. A single FTS5
+  `AND` would need both in one message, like `NEAR`. `&` binds looser than `+`, allows up to 4
+  parts, and stays plain text between two letters (`Q&A`). Group members cannot contain `&`.
 - **The app suffix needs no space** (`size chart:kiwi`). A colon inside quotes is plain text.
 - **Only letters and digits from user input reach FTS5**, always inside a quoted phrase, so query
   operators cannot be injected. `NEAR(...)` is rebuilt from its sanitised parts.
