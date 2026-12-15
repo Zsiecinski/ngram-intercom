@@ -109,7 +109,7 @@ export async function renderChart(shell: Shell, params: URLSearchParams): Promis
     h(
       'div',
       { class: 'hint' },
-      'Comma separates series. ', h('code', {}, 'a + b'), ' merges phrases into one line. ', h('code', {}, '#group'), ' uses a saved term group. ', h('code', {}, 'refund*'), ' is a prefix. ',
+      'Comma separates series. ', h('code', {}, 'a + b'), ' merges phrases into one line (either one). ', h('code', {}, 'a & b'), ' counts conversations that mention both, even in different messages. ', h('code', {}, '#group'), ' uses a saved term group. ', h('code', {}, 'refund*'), ' is a prefix. ',
       h('code', {}, 'a / b'), ' is a ratio. ', h('code', {}, 'phrase:kiwi'), ' limits a series to one app. ', h('code', {}, 'NEAR(refund charge, 8)'), ' finds words close together.',
     ),
   );

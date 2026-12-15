@@ -84,6 +84,8 @@ on once with `npm run movers -- --confirm-classifier`. Turn it off again with
 | `refund, cancel` | Two lines. A comma separates series |
 | `charged twice + double charge + billed twice` | One line. `+` merges phrasings; a conversation counts once even if it uses several |
 | `charged twice + double charge + billed twice, refund` | Two lines: the merged billing line and refund |
+| `multi ticket & recurring` | AND: one line counting conversations where the merchant wrote both, in the same message or in different messages. `+` is OR, `&` is AND |
+| `#billing & refund*` | `&` binds looser than `+`: `a + b & c` means (a or b) and c. Up to 4 parts. `Q&A` with no spaces stays one phrase |
 | `#billing` | A saved term group, same as typing its phrases joined with `+` |
 | `#billing + invoice, refund` | Groups mix with plain phrases |
 | `refund*` | Prefix: refund, refunds, refunded, refunding |

@@ -1,5 +1,7 @@
 // Query language for the chart view.
-//   charged twice + double charge, refund      two series; "+" merges phrases into one series
+//   charged twice + double charge, refund      two series; "+" merges phrases into one series (OR)
+//   multi ticket & recurring                   AND: a conversation counts only if it matches both sides,
+//                                              in the same message or in different messages
 //   #billing                                   a saved term group
 //   refund*                                    prefix match
 //   NEAR(refund charge, 8)                     passed through to FTS5 (sanitised)
@@ -14,7 +16,12 @@ export class QueryError extends Error {
 }
 
 export interface TermExpr {
-  /** Safe FTS5 MATCH expression. */
+  /**
+   * Every entry is a safe FTS5 MATCH expression, and a conversation counts only when each one matches
+   * at least one of its messages. One entry for a plain series; one per side of "&".
+   */
+  all: string[];
+  /** Safe FTS5 MATCH expression for any side, used to find and highlight snippets. */
   fts: string;
   /** App restriction for this expression, or null. */
   app: string | null;
@@ -72,6 +79,10 @@ export function splitTopLevel(input: string, isSeparator: (input: string, index:
 const char = (c: string) => (input: string, i: number) => (input[i] === c ? 1 : 0);
 /** A ratio slash must have a space on both sides, so "and/or" stays a phrase. */
 const ratioSlash = (input: string, i: number) => (input[i] === '/' && /\s/.test(input[i - 1] ?? '') && /\s/.test(input[i + 1] ?? '') ? 1 : 0);
+/** "&" between two letters or digits, as in Q&A or R&D, stays part of a phrase. Anywhere else it is AND. */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const ampersand = (input: string, i: number) => (input[i] === '&' && !(WORD_CHAR.test(input[i - 1] ?? '') && WORD_CHAR.test(input[i + 1] ?? '')) ? 1 : 0);
+export const MAX_AND_SIDES = 4;
 
 function tokens(text: string): string[] {
   return text.match(TOKEN_RE) ?? [];
@@ -131,6 +142,21 @@ function termExpr(input: string, ctx: ParseContext, where: string): TermExpr {
       text = before.trim();
     }
   }
+  const sides = splitTopLevel(text, ampersand);
+  if (sides.length > MAX_AND_SIDES) throw new QueryError(`An AND can join at most ${MAX_AND_SIDES} parts with "&" (${where}).`);
+  const parts = sides.map((side) => {
+    if (!side.trim()) throw new QueryError(`Empty term next to a "&" ${where}. Put a word or phrase on both sides, like refund & cancel.`);
+    return orExpr(side, ctx, where);
+  });
+  if (parts.reduce((a, b) => a + b.count, 0) > MAX_TERMS) throw new QueryError(`Too many terms in one series (max ${MAX_TERMS}).`);
+  const all = [...new Set(parts.map((x) => x.fts))];
+  const terms = parts.flatMap((x, k) => (k === 0 ? x.terms : ['&', ...x.terms]));
+  const fts = all.length === 1 ? all[0]! : all.map((x) => `(${x})`).join(' OR ');
+  return { all, fts, app, terms };
+}
+
+/** One side of "&": phrases, NEAR(...) and groups joined with "+" (OR). */
+function orExpr(text: string, ctx: ParseContext, where: string): { fts: string; terms: string[]; count: number } {
   const pieces = splitTopLevel(text, char('+'));
   const fts: string[] = [];
   const terms: string[] = [];
@@ -161,13 +187,11 @@ function termExpr(input: string, ctx: ParseContext, where: string): TermExpr {
       terms.push(p.shown);
     }
   }
-  if (fts.length > MAX_TERMS) throw new QueryError(`Too many terms in one series (max ${MAX_TERMS}).`);
-  const unique = [...new Set(fts)];
-  return { fts: unique.join(' OR '), app, terms: [...new Set(terms)] };
+  return { fts: [...new Set(fts)].join(' OR '), terms: [...new Set(terms)], count: fts.length };
 }
 
 function exprKey(e: TermExpr): string {
-  return `${e.fts}${e.app ? `:${e.app}` : ''}`;
+  return `${[...e.all].sort().join(' & ')}${e.app ? `:${e.app}` : ''}`;
 }
 
 export function parseQuery(input: string, ctx: ParseContext): ParsedQuery {

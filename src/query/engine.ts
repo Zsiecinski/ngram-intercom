@@ -146,11 +146,15 @@ function baseWhere(f: Filters, app: string | null): Where {
   return { sql, params };
 }
 
+/**
+ * One subquery per entry of expr.all, so with "&" a conversation counts when every side matches
+ * somewhere in it, even in different messages.
+ */
 function matchWhere(expr: TermExpr, stem: boolean): Where {
   const table = stem ? 'messages_fts_stem' : 'messages_fts';
   return {
-    sql: ` AND c.id IN (SELECT m.conversation_id FROM ${table} f JOIN messages m ON m.rid = f.rowid WHERE ${table} MATCH ?)`,
-    params: [expr.fts],
+    sql: expr.all.map(() => ` AND c.id IN (SELECT m.conversation_id FROM ${table} f JOIN messages m ON m.rid = f.rowid WHERE ${table} MATCH ?)`).join(''),
+    params: [...expr.all],
   };
 }
 
