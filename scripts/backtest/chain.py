@@ -197,7 +197,7 @@ def chain(base, start_line):
         gain = t["closed"] - ref["closed"]
         ok = gain > wobble and t["solved"] >= ref["solved"] - solved_wobble
         why = (f"closed {t['closed']} of {t['n']}, {gain:+d} against {ref['what']} ({ref['closed']}); the wobble is {wobble}. "
-               + ("Kept." if ok else ("Dropped: fewer chats actually solved." if gain > wobble else "Dropped: inside the wobble.")))
+               + ("Kept." if ok else ("Dropped: fewer chats actually solved." if gain > wobble else "Dropped: it closed fewer chats, by more than the wobble." if gain < -wobble else "Dropped: inside the wobble.")))
         log["steps"].append({"proposal": p["name"], "title": p.get("title", ""), "lever": name, "version": version, "stack": stack["names"],
                              **t, "ref": ref, "kept": ok, "reason": why, "tokens": tokens_since(before)})
         save(CHAIN, log)
