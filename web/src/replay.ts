@@ -28,7 +28,15 @@ interface Report {
 
 const LABELS = ['resolved', 'weak', 'correct_handoff', 'avoidable_handoff', 'loop', 'wrong', 'diverged'];
 const LABEL_NAMES: Record<string, string> = { resolved: 'Solved', weak: 'Partly answered', correct_handoff: 'Handed off, rightly', avoidable_handoff: 'Handed off, did not need to', loop: 'Went in circles', wrong: 'Wrong answer', diverged: 'Replay drifted from the real chat' };
-const C = { actual: '#66716d', base: '#2d6a8a', pick: '#c2571a' };
+const C = { actual: '#9aa39f', base: '#2f7396', pick: '#d2601f' };
+// One look for every chart: no axis lines, faint dashed grid, rounded bars, round legend marks.
+const TXT = { color: '#5f584c', fontSize: 12.5, fontFamily: 'inherit' };
+const VAL = { axisLine: { show: false }, axisTick: { show: false }, axisLabel: TXT, splitLine: { lineStyle: { color: '#e9e2d4', type: 'dashed' as const } } };
+const CAT = { axisLine: { lineStyle: { color: '#d9d1c0' } }, axisTick: { show: false }, axisLabel: TXT, splitLine: { show: false } };
+const LEGEND = { top: 0, left: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, itemGap: 14, textStyle: { ...TXT, color: '#3d382f' } };
+const TIP = { backgroundColor: '#fffdf8', borderColor: '#e3dccb', borderWidth: 1, padding: [8, 10], textStyle: { color: '#2b2720', fontSize: 13 }, extraCssText: 'border-radius:10px;box-shadow:0 6px 20px rgba(60,50,30,.12);' };
+const BAR_V = { itemStyle: { borderRadius: [5, 5, 0, 0] }, barMaxWidth: 26, barGap: '12%' };
+const BAR_H = { itemStyle: { borderRadius: [0, 5, 5, 0] }, barMaxWidth: 14, barGap: '18%' };
 const words = (s: string) => s.replace(/_/g, ' ');
 const pp = (d: number) => `${d > 0 ? '+' : ''}${(d * 100).toFixed(0)} pts`;
 const setTag = (set: string) => h('span', { class: `tag ${set === 'B' ? 'feature' : 'how_to'}` }, set === 'A' ? 'practice chats (set A)' : set === 'B' ? 'held-back chats (set B)' : `set ${set}`);
@@ -180,10 +188,10 @@ export async function renderReplay(shell: Shell): Promise<void> {
     curve.setOption({
       animation: false,
       grid: { left: 36, right: 16, top: 36, bottom: 28 },
-      tooltip: { trigger: 'axis' },
-      legend: { top: 0, data: lineRuns.map(runName) },
-      xAxis: { type: 'category', data: chats.map((c) => shortDate(c.date.slice(0, 10))), boundaryGap: false },
-      yAxis: { type: 'value', minInterval: 1 },
+      tooltip: { ...TIP, trigger: 'axis' },
+      legend: { ...LEGEND, data: lineRuns.map(runName) },
+      xAxis: { type: 'category', data: chats.map((c) => shortDate(c.date.slice(0, 10))), boundaryGap: false, ...CAT },
+      yAxis: { type: 'value', minInterval: 1, ...VAL },
       series: [
         ...(base.length > 1
           ? [
@@ -191,7 +199,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
               { type: 'line', data: high.map((v, i) => v - low[i]!), stack: 'band', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: C.base, opacity: 0.18 }, tooltip: { show: false }, silent: true },
             ]
           : []),
-        ...lineRuns.map((r) => ({ name: runName(r), type: 'line', step: 'end', symbol: 'none', data: cum(r), lineStyle: { width: r.key === run.key ? 2.5 : 1.5, type: r.version === 'actual' ? 'dashed' : 'solid' }, color: r.version === 'actual' ? C.actual : r.baseline ? C.base : C.pick })),
+        ...lineRuns.map((r) => ({ name: runName(r), type: 'line', step: 'end', symbol: 'none', data: cum(r), lineStyle: { width: r.key === run.key ? 3.5 : 2, cap: 'round', join: 'round', type: r.version === 'actual' ? 'dashed' : 'solid' }, color: r.version === 'actual' ? C.actual : r.baseline ? C.base : C.pick })),
       ],
     });
 
@@ -209,11 +217,11 @@ export async function renderReplay(shell: Shell): Promise<void> {
     bars.setOption({
       animation: false,
       grid: { left: 40, right: 16, top: 36, bottom: 28 },
-      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v === null || v === undefined ? 'no chats' : `${String(v)}%`) },
-      legend: { top: 0 },
-      xAxis: { type: 'category', data: weeks.map((w) => `Week of ${shortDate(w)}`) },
-      yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
-      series: barRuns.map((r) => ({ name: runName(r), type: 'bar', data: weekly(r), color: r.version === 'actual' ? C.actual : r.baseline && r.key !== run.key ? C.base : r.baseline ? C.base : C.pick })),
+      tooltip: { ...TIP, trigger: 'axis', valueFormatter: (v: unknown) => (v === null || v === undefined ? 'no chats' : `${String(v)}%`) },
+      legend: LEGEND,
+      xAxis: { type: 'category', data: weeks.map((w) => shortDate(w)), ...CAT },
+      yAxis: { type: 'value', max: 100, ...VAL, axisLabel: { ...TXT, formatter: '{value}%' } },
+      series: barRuns.map((r) => ({ name: runName(r), type: 'bar', ...BAR_V, data: weekly(r), color: r.version === 'actual' ? C.actual : r.baseline && r.key !== run.key ? C.base : r.baseline ? C.base : C.pick })),
     });
 
     // 4. flips
@@ -259,14 +267,14 @@ export async function renderReplay(shell: Shell): Promise<void> {
         chart.setOption({
           animation: false,
           grid: { left: 8, right: 28, top: 34, bottom: 8, containLabel: true },
-          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-          legend: { top: 0 },
-          xAxis: { type: 'value', minInterval: 1 },
-          yAxis: { type: 'category', inverse: true, data: cats, axisLabel: { width: 120, overflow: 'break' } },
+          tooltip: { ...TIP, trigger: 'axis', axisPointer: { type: 'shadow' } },
+          legend: LEGEND,
+          xAxis: { type: 'value', minInterval: 1, ...VAL },
+          yAxis: { type: 'category', inverse: true, data: cats, ...CAT, axisLine: { show: false }, axisLabel: { ...TXT, color: '#2b2720', width: 120, overflow: 'break' } },
           series: [
-            ...(isFix ? [{ name: 'With the fix', type: 'bar', color: C.pick, data: row((i) => value(run, i)), label: { show: true, position: 'right' } }] : []),
-            ...(base.length ? [{ name: baseName, type: 'bar', color: C.base, data: row((i) => mean((r) => value(r, i))), label: { show: true, position: 'right' } }] : []),
-            ...(actual ? [{ name: 'Real chats', type: 'bar', color: C.actual, data: row((i) => value(actual, i)), label: { show: true, position: 'right' } }] : []),
+            ...(isFix ? [{ name: 'With the fix', type: 'bar', ...BAR_H, color: C.pick, data: row((i) => value(run, i)), label: { show: true, position: 'right', ...TXT, color: '#2b2720', fontWeight: 600 } }] : []),
+            ...(base.length ? [{ name: baseName, type: 'bar', ...BAR_H, color: C.base, data: row((i) => mean((r) => value(r, i))), label: { show: true, position: 'right', ...TXT } }] : []),
+            ...(actual ? [{ name: 'Real chats', type: 'bar', ...BAR_H, color: C.actual, data: row((i) => value(actual, i)), label: { show: true, position: 'right', ...TXT } }] : []),
           ],
         });
       });
@@ -328,11 +336,11 @@ export async function renderReplay(shell: Shell): Promise<void> {
       trend.setOption({
         animation: false,
         grid: { left: 40, right: 16, top: 52, bottom: 28 },
-        tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${String(v)}% of chats` },
-        legend: { top: 0 },
-        xAxis: { type: 'category', data: rWeeks.map((w) => `${shortDate(w)} (${inWeek(w).length})`) },
-        yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
-        series: bands.map(([name, test, color]) => ({ name, type: 'bar', stack: 'asks', color, data: rWeeks.map((w) => share(w, test)) })),
+        tooltip: { ...TIP, trigger: 'axis', valueFormatter: (v: unknown) => `${String(v)}% of chats` },
+        legend: LEGEND,
+        xAxis: { type: 'category', data: rWeeks.map((w) => `${shortDate(w)} (${inWeek(w).length})`), ...CAT },
+        yAxis: { type: 'value', ...VAL, axisLabel: { ...TXT, formatter: '{value}%' } },
+        series: bands.map(([name, test, color]) => ({ name, type: 'bar', stack: 'asks', barMaxWidth: 44, color, itemStyle: { borderColor: '#fffdf8', borderWidth: 2, borderRadius: 4 }, data: rWeeks.map((w) => share(w, test)) })),
       });
     }
 
