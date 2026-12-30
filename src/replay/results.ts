@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
 /**
@@ -62,6 +62,8 @@ export interface Run {
   baseline: boolean;
   /** "A" is the tuning sample, "B" the holdout. */
   set: string;
+  /** Day the run was made (UTC), from the run folder. Null for the real chats. */
+  ranOn: string | null;
   summary: Summary;
   scores: Record<string, Score>;
 }
@@ -256,11 +258,11 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   const results = join(harnessDir, 'results');
   const runs: Run[] = [];
   const versions: Report['versions'] = [];
-  const found: Array<{ version: string; lever: string; runs: Array<{ run: number; scores: Record<string, Score> }> }> = [];
+  const found: Array<{ version: string; lever: string; runs: Array<{ run: number; ranOn: string; scores: Record<string, Score> }> }> = [];
   for (const version of dirs(results, /^[0-9a-f]{12}$/)) {
     const lever = str(obj(readJson(join(harnessDir, 'setups', version, 'manifest.json'))).lever) || 'unknown';
     const vr = dirs(join(results, version), /^run\d+$/)
-      .map((name) => ({ run: Number(name.slice(3)), scores: scoreFiles(join(results, version, name)) }))
+      .map((name) => ({ run: Number(name.slice(3)), ranOn: statSync(join(results, version, name)).mtime.toISOString().slice(0, 10), scores: scoreFiles(join(results, version, name)) }))
       .filter((r) => Object.keys(r.scores).length >= MIN_CHATS)
       .sort((a, b) => a.run - b.run);
     if (vr.length) found.push({ version, lever, runs: vr });
@@ -273,12 +275,12 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   for (const set of [...new Set(chats.map((c) => c.set))].sort()) {
     const scores: Record<string, Score> = {};
     for (const [id, s] of Object.entries(original)) if (setOf.get(id) === set) scores[id] = { ...s, ires: actualIres[id] ?? s.ires };
-    if (Object.keys(scores).length >= MIN_CHATS) runs.push({ key: `actual:${set}`, version: 'actual', run: 0, lever: 'actual', baseline: false, set, summary: summarize(scores, topics), scores });
+    if (Object.keys(scores).length >= MIN_CHATS) runs.push({ key: `actual:${set}`, version: 'actual', run: 0, lever: 'actual', baseline: false, set, ranOn: null, summary: summarize(scores, topics), scores });
   }
   for (const v of found) {
     if (v.lever === 'baseline' && v.version !== baseline) continue;
     const isBase = v.version === baseline;
-    for (const r of v.runs) runs.push({ key: `${v.version}:${r.run}`, version: v.version, run: r.run, lever: v.lever, baseline: isBase, set: setName(r.scores), summary: summarize(r.scores, topics), scores: r.scores });
+    for (const r of v.runs) runs.push({ key: `${v.version}:${r.run}`, version: v.version, run: r.run, lever: v.lever, baseline: isBase, set: setName(r.scores), ranOn: r.ranOn, summary: summarize(r.scores, topics), scores: r.scores });
     versions.push({ version: v.version, lever: v.lever, baseline: isBase, ...(isBase ? { summary: null, changes: [] } : leverChanges(harnessDir, v.lever)) });
   }
 
