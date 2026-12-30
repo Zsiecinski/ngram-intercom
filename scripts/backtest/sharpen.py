@@ -9,7 +9,9 @@ Results go to results-v2/ so the page and the earlier results are untouched.
 import json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = "results-v2"
+# results-v2: sharper stand-in merchant, old keyword article search. results-v3: the same with the closer article search (retrieve2.py).
+SEARCH = os.environ.get("ARTICLE_SEARCH", "")
+OUT = os.environ.get("SHARP_OUT") or ("results-v3" if SEARCH == "hybrid" else "results-v2")
 FACTS_PROMPT = (
     "You read one real support chat for a Shopify size chart app (merchant, the AI agent Hannah, sometimes a teammate). "
     "Write SITUATION FACTS: short lines stating what was true of the merchant's own store and setup during this chat, that the merchant knew or would have seen if asked to look. "
@@ -66,6 +68,7 @@ def run(version, runs, ids_path):
     ids = [str(i) for i in json.load(open(ids_path))]
     facts(ids)
     env = dict(os.environ, BACKTEST_RESULTS=OUT, MERCHANT_PROMPT="merchant2.md")
+    if SEARCH == "hybrid": env.setdefault("ARTICLES_K", "7")
     for r in range(1, runs + 1):
         for cmd in ("run", "score"):
             out = subprocess.run([sys.executable, "replay.py", cmd, "--version", version, "--run", str(r), "--ids", ids_path, "--parallel", "4"], capture_output=True, text=True, env=env)
