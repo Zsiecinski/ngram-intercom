@@ -104,51 +104,51 @@ export async function renderReplay(shell: Shell): Promise<void> {
 
     // 1. the short version, in plain words; codes and ranges sit under Details
     const isFix = !run.baseline;
-    const who = isFix ? `With ${fixName(run.version, run.lever)}` : 'With Hannah as she is today';
     const baseOthers = base.filter((r) => r.key !== run.key);
-    const listOf = (rs: Run[], rate: (s: Summary) => Rate) => rs.map((r) => String(rate(r.summary).k)).join(' and ');
-    const story = (rate: (s: Summary) => Rate, verb: string, tail: string): string => {
-      const mine = rate(run.summary);
-      let text = `${who}, Hannah ${verb} ${mine.k} of ${mine.n} chats${tail}.`;
-      if (isFix && base.length) text += ` Without the fix it was ${listOf(base, rate)}${base.length > 1 ? ` in ${base.length} runs of the same test` : ''}.`;
-      if (!isFix && baseOthers.length) text += ` Running the same test again gave ${listOf(baseOthers, rate)}.`;
-      if (actual) text += ` In the real chats, as they happened, it was ${rate(actual.summary).k}.`;
-      return text;
+    const avg = (rs: Run[], rate: (s: Summary) => Rate): string => {
+      if (!rs.length) return '–';
+      const mean = rs.reduce((n, r) => n + rate(r.summary).k, 0) / rs.length;
+      return `${Number.isInteger(mean) ? mean : mean.toFixed(1)} of ${rs[0]!.summary.n}`;
     };
+    const of = (r: Run | null, rate: (s: Summary) => Rate) => (r ? `${rate(r.summary).k} of ${r.summary.n}` : '–');
     const verdict = (): string => {
-      if (!isFix) return '';
-      if (base.length < 2) return 'There is only one run without the fix, so there is no way yet to tell a real change from chance.';
+      if (!isFix) return baseOthers.length ? 'Nothing was changed in this run. The difference between it and the other run is the normal wobble of the test.' : 'Nothing was changed in this run.';
+      if (base.length < 2) return 'Result: there is only one run without the fix, so there is no way yet to tell a real change from chance.';
       const ks = base.map((r) => r.summary.intercom.k);
       const lo = Math.min(...ks);
       const hi = Math.max(...ks);
       const wobble = hi - lo;
       const k = run.summary.intercom.k;
       const chatsWord = `${wobble} ${wobble === 1 ? 'chat' : 'chats'}`;
-      if (k > hi + wobble) return `That is more than the normal wobble of ${chatsWord}, so it looks like a real improvement. It still has to hold on chats the fix was not tuned on.`;
-      if (k < lo - wobble) return `That is worse by more than the normal wobble of ${chatsWord}, so this fix looks like it hurts.`;
-      return `That is inside the normal wobble of ${chatsWord}, so this fix shows no real change.`;
+      const span = `Without the fix, two runs of the very same test gave ${lo} and ${hi}, a wobble of ${chatsWord}.`;
+      if (k > hi + wobble) return `Result: the fix looks like a real improvement. ${span} The fix beat that by more than the wobble. It still has to hold on chats it was not tuned on.`;
+      if (k < lo - wobble) return `Result: the fix looks like it made things worse. ${span} The fix fell below that by more than the wobble.`;
+      return `Result: no real change. ${span} The fix landed inside that wobble, so it did not clearly help or hurt.`;
     };
-    const tile = (label: string, r: Run | null, rate: (s: Summary) => Rate, hot = false) =>
-      h('div', { class: `tile${hot ? ' bt-pick' : ''}` }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, r ? `${rate(r.summary).k} of ${r.summary.n}` : '–'), h('div', { class: 'tile-sub' }, r ? pct(rate(r.summary).rate, 0) : 'no data'));
-    const tiles = (rate: (s: Summary) => Rate) =>
-      h('div', { class: 'tiles' }, tile(isFix ? 'With the fix' : 'Hannah today', run, rate, true), isFix ? tile('Hannah today (no fix)', b1, rate) : baseOthers[0] ? tile('Same test, run again', baseOthers[0], rate) : null, tile('Real chats', actual, rate));
-    const range = (r: Run, rate: (s: Summary) => Rate) => `${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
-    const details = h('details', { class: 'bt-details' }, h('summary', {}, 'Details: ranges'),
+    const fixInfo = data.versions.find((v) => v.version === run.version);
+    const tried = isFix
+      ? h('p', { class: 'bt-lead' }, h('strong', {}, 'What we tried: '), fixInfo?.summary ?? 'One change to her setup. See "What each fix changed" below.')
+      : h('p', { class: 'bt-lead' }, h('strong', {}, 'What this is: '), 'Hannah as she is today. The same real chats were played again against a copy of her current setup, with nothing changed. It is the starting point every fix is compared with.');
+    const second = isFix ? `Without the fix${base.length > 1 ? ` (avg of ${base.length} runs)` : ''}` : 'Same test, run again';
+    const secondOf = (rate: (s: Summary) => Rate) => (isFix ? avg(base, rate) : of(baseOthers[0] ?? null, rate));
+    const results = table(['', isFix ? 'With the fix' : 'This run', second, 'Real chats'], [
+      ['Closed without a person', h('strong', {}, of(run, (s) => s.intercom)), secondOf((s) => s.intercom), of(actual, (s) => s.intercom)],
+      ['Actually solved', h('strong', {}, of(run, (s) => s.real)), secondOf((s) => s.real), of(actual, (s) => s.real)],
+    ]);
+    results.classList.add('bt-results');
+    const range = (r: Run, rate: (s: Summary) => Rate) => `${rate(r.summary).k} of ${r.summary.n}, ${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
+    const details = h('details', { class: 'bt-details' }, h('summary', {}, 'Details: each run and its range'),
       h('div', { class: 'bt-tags' }, setTag(run.set)),
-      table(['Run', 'Closed without a person, with 95% range', 'Actually solved, with 95% range'], cols.map((r) => [runName(r), range(r, (s) => s.intercom), range(r, (s) => s.real)])),
-      h('div', { class: 'muted small' }, data.noise ? `Gap between the two "Hannah today" runs: ${(data.noise.intercom * 100).toFixed(0)} points closed without a person, ${(data.noise.real * 100).toFixed(0)} points actually solved.` : 'Only one "Hannah today" run, so the gap between runs is unknown.'));
-    out.append(section('The short version', `${run.summary.n} real Kiwi chats, replayed.`,
-      h('p', { class: 'bt-lead' }, story((s) => s.intercom, 'closed', ' without a person'), ' ', h('strong', {}, verdict())),
-      tiles((s) => s.intercom),
-      h('p', { class: 'bt-lead' }, story((s) => s.real, 'actually solved the problem in', '')),
-      tiles((s) => s.real),
+      table(['Run', 'Closed without a person, with 95% range', 'Actually solved, with 95% range'], cols.map((r) => [runName(r), range(r, (s) => s.intercom), range(r, (s) => s.real)])));
+    out.append(section(isFix ? fixName(run.version, run.lever) : runName(run), `${run.summary.n} real Kiwi chats, played again.`,
+      tried,
+      results,
+      h('p', { class: 'bt-lead bt-verdict' }, verdict()),
       h('ul', { class: 'bt-plain' },
-        h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom, with the real Hannah and the real merchant.'),
-        h('li', {}, h('strong', {}, 'Hannah today: '), 'the same chats played again against a copy of her current setup, with nothing changed. It is run twice to show how much the numbers move on their own.'),
-        ...data.versions.filter((v) => !v.baseline).map((v) => h('li', {}, h('strong', {}, `${fixName(v.version, v.lever)}: `), `the same chats played again with one change to her setup. ${v.summary ?? ''}`)),
         h('li', {}, h('strong', {}, 'Closed without a person: '), 'the chat ended with no handoff to the team. This is how Intercom counts a chat as resolved, even if the merchant just left.'),
         h('li', {}, h('strong', {}, 'Actually solved: '), 'a stricter check. A reviewer model read the whole chat and judged that the merchant got a correct, complete answer.'),
-        h('li', {}, h('strong', {}, 'Normal wobble: '), 'running the exact same test twice gives slightly different numbers. A fix only counts if it beats that difference.')),
+        h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom in December, with the real Hannah and the real merchant.'),
+        h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.')),
       details));
 
     // 2. running total
