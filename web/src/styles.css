@@ -419,3 +419,57 @@ table.bt th { color: var(--muted); font-weight: 600; border-top: 0; white-space:
 
 .bt-yes { color: #2f7a4d; font-weight: 600; }
 .bt-no { color: #a2452c; }
+
+/* Backtest comparisons drawn in HTML so they stay readable on a phone */
+.bt-theme { margin-left: auto; font-size: 13px; padding: 5px 12px !important; }
+.bt-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); margin: 2px 0 12px; }
+.bt-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bt-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--muted); }
+.bt-dot.pick, .bt-bar.pick { background: var(--bt-pick); }
+.bt-dot.base, .bt-bar.base { background: var(--bt-base); }
+.bt-dot.actual, .bt-bar.actual { background: var(--bt-actual); }
+.bt-meter { padding: 9px 0; border-top: 1px solid var(--bt-hair); }
+.bt-meter:first-of-type { border-top: 0; }
+.bt-meter-name { font-size: 13.5px; font-weight: 600; margin-bottom: 5px; }
+.bt-meter-row { display: grid; grid-template-columns: 1fr 34px; align-items: center; gap: 8px; height: 16px; }
+.bt-track { height: 8px; border-radius: 999px; background: var(--bt-track); overflow: hidden; }
+.bt-bar { height: 100%; border-radius: 999px; min-width: 2px; }
+.bt-val { font-size: 13px; font-weight: 650; text-align: right; }
+.bt-split-row { margin-bottom: 12px; }
+.bt-split-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; gap: 2px; }
+.bt-seg { display: flex; align-items: center; justify-content: center; min-width: 3px; color: #fff; font-size: 12.5px; font-weight: 700; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25); }
+:root { --bt-pick: #d2601f; --bt-base: #2f7396; --bt-actual: #9aa39f; --bt-track: #efe9dc; --bt-hair: #eee7d9; }
+.bt-stat.pick { border-top-color: var(--bt-pick); }
+.bt-stat.base { border-top-color: var(--bt-base); }
+
+/* Dark mode, backtest page only (set on <html> while that page is open) */
+html[data-bt-theme='dark'] {
+  color-scheme: dark;
+  --paper: #0e1315; --card: #171d20; --ink: #e7ecea; --muted: #93a09b; --line: #2a3338; --accent: #6cc7b8; --accent-soft: #1c2c2b;
+  --up: #f2916d; --down: #6db3d6; --warn: #e0b04a; --mark: #5a4a12;
+  --bt-pick: #ff8a4c; --bt-base: #5aa9d6; --bt-actual: #8b9793; --bt-track: #232b2f; --bt-hair: #252d31;
+}
+html[data-bt-theme='dark'] body { color: var(--ink); }
+html[data-bt-theme='dark'] .top { background: #0b2726; }
+html[data-bt-theme='dark'] .btn { background: #1d2529; color: var(--ink); border-color: #333d42; }
+html[data-bt-theme='dark'] .btn.primary { background: #2a8f80; border-color: #2a8f80; color: #fff; }
+html[data-bt-theme='dark'] .btn.link { background: none; color: var(--accent); }
+html[data-bt-theme='dark'] select { background: #1d2529; color: var(--ink); border-color: #333d42; }
+html[data-bt-theme='dark'] .bt-page .section { border-color: #252d31; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px -20px rgba(0, 0, 0, 0.8); }
+html[data-bt-theme='dark'] .bt-fold[open] > summary, html[data-bt-theme='dark'] .bt-aside + .bt-aside { border-color: #252d31; }
+html[data-bt-theme='dark'] table.bt th, html[data-bt-theme='dark'] table.bt td, html[data-bt-theme='dark'] .bt-flip { border-color: #252d31; }
+html[data-bt-theme='dark'] .bt-stat { background: #1b2226; border-color: #283136; border-top-color: var(--bt-actual); }
+html[data-bt-theme='dark'] .bt-stat.pick { border-top-color: var(--bt-pick); }
+html[data-bt-theme='dark'] .bt-stat.base { border-top-color: var(--bt-base); }
+html[data-bt-theme='dark'] .bt-proposal { background: #1b2226; border-color: #283136; }
+html[data-bt-theme='dark'] .bt-diff pre { background: #12181a; border-color: #283136; }
+html[data-bt-theme='dark'] .bt-progress { background: #232b2f; }
+html[data-bt-theme='dark'] .bt-chip.good, html[data-bt-theme='dark'] .tag.how_to { background: #173426; color: #7fdba3; }
+html[data-bt-theme='dark'] .bt-chip.bad, html[data-bt-theme='dark'] .tag.issue { background: #3a1d19; color: #f5a391; }
+html[data-bt-theme='dark'] .bt-chip.flat { background: #252d31; color: #b3bfbb; }
+html[data-bt-theme='dark'] .tag.feature { background: #18303f; color: #8cc6e6; }
+html[data-bt-theme='dark'] .tag.billing { background: #3a2f12; color: #e8c877; }
+html[data-bt-theme='dark'] .bt-yes { color: #7fdba3; }
+html[data-bt-theme='dark'] .bt-no { color: #f5a391; }
+html[data-bt-theme='dark'] .bt-plain strong { color: var(--ink); }
+html[data-bt-theme='dark'] .foot, html[data-bt-theme='dark'] footer { color: var(--muted); }

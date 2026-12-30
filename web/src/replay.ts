@@ -30,15 +30,29 @@ interface Report {
 
 const LABELS = ['resolved', 'weak', 'correct_handoff', 'avoidable_handoff', 'loop', 'wrong', 'diverged'];
 const LABEL_NAMES: Record<string, string> = { resolved: 'Solved', weak: 'Partly answered', correct_handoff: 'Handed off, rightly', avoidable_handoff: 'Handed off, did not need to', loop: 'Went in circles', wrong: 'Wrong answer', diverged: 'Replay drifted from the real chat' };
-const C = { actual: '#9aa39f', base: '#2f7396', pick: '#d2601f' };
-// One look for every chart: no axis lines, faint dashed grid, rounded bars, round legend marks.
-const TXT = { color: '#5f584c', fontSize: 12.5, fontFamily: 'inherit' };
-const VAL = { axisLine: { show: false }, axisTick: { show: false }, axisLabel: TXT, splitLine: { lineStyle: { color: '#e9e2d4', type: 'dashed' as const } } };
-const CAT = { axisLine: { lineStyle: { color: '#d9d1c0' } }, axisTick: { show: false }, axisLabel: TXT, splitLine: { show: false } };
-const LEGEND = { top: 0, left: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, itemGap: 14, textStyle: { ...TXT, color: '#3d382f' } };
-const TIP = { backgroundColor: '#fffdf8', borderColor: '#e3dccb', borderWidth: 1, padding: [8, 10], textStyle: { color: '#2b2720', fontSize: 13 }, extraCssText: 'border-radius:10px;box-shadow:0 6px 20px rgba(60,50,30,.12);' };
+// Colours follow the page theme. One look for every chart: no axis lines, faint dashed grid, round legend marks.
+let C = { actual: '', base: '', pick: '' };
+let INK = '';
+let CARD = '';
+let TXT = { color: '', fontSize: 12.5, fontFamily: 'inherit' };
+let VAL = { axisLine: { show: false }, axisTick: { show: false }, axisLabel: TXT, splitLine: { lineStyle: { color: '', type: 'dashed' as const } } };
+let CAT = { axisLine: { lineStyle: { color: '' } }, axisTick: { show: false }, axisLabel: TXT, splitLine: { show: false } };
+let LEGEND = { top: 0, left: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, itemGap: 14, textStyle: { ...TXT } };
+let TIP = { backgroundColor: '', borderColor: '', borderWidth: 1, padding: [8, 10], textStyle: { color: '', fontSize: 13 }, extraCssText: '' };
+function setPalette(dark: boolean): void {
+  C = dark ? { actual: '#8b9793', base: '#5aa9d6', pick: '#ff8a4c' } : { actual: '#9aa39f', base: '#2f7396', pick: '#d2601f' };
+  INK = dark ? '#e7ecea' : '#2b2720';
+  CARD = dark ? '#171d20' : '#fffdf8';
+  const grid = dark ? '#283136' : '#e9e2d4';
+  TXT = { color: dark ? '#9aa6a2' : '#5f584c', fontSize: 12.5, fontFamily: 'inherit' };
+  VAL = { axisLine: { show: false }, axisTick: { show: false }, axisLabel: TXT, splitLine: { lineStyle: { color: grid, type: 'dashed' as const } } };
+  CAT = { axisLine: { lineStyle: { color: dark ? '#333d42' : '#d9d1c0' } }, axisTick: { show: false }, axisLabel: TXT, splitLine: { show: false } };
+  LEGEND = { top: 0, left: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, itemGap: 14, textStyle: { ...TXT, color: dark ? '#cfd8d5' : '#3d382f' } };
+  TIP = { backgroundColor: dark ? '#1f272b' : '#fffdf8', borderColor: dark ? '#333d42' : '#e3dccb', borderWidth: 1, padding: [8, 10], textStyle: { color: INK, fontSize: 13 }, extraCssText: 'border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);' };
+}
+setPalette(false);
+const OUTCOME: Record<string, string> = { resolved: '#2e9e6b', correct_handoff: '#62b8a8', weak: '#e2b24c', avoidable_handoff: '#e58a3d', loop: '#d9654c', wrong: '#c23f3f', diverged: '#9aa39f' };
 const BAR_V = { itemStyle: { borderRadius: [5, 5, 0, 0] }, barMaxWidth: 26, barGap: '12%' };
-const BAR_H = { itemStyle: { borderRadius: [0, 5, 5, 0] }, barMaxWidth: 14, barGap: '18%' };
 const words = (s: string) => s.replace(/_/g, ' ');
 const pp = (d: number) => `${d > 0 ? '+' : ''}${(d * 100).toFixed(0)} pts`;
 const setTag = (set: string) => h('span', { class: `tag ${set === 'B' ? 'feature' : 'how_to'}` }, set === 'A' ? 'practice chats (set A)' : set === 'B' ? 'held-back chats (set B)' : `set ${set}`);
@@ -109,8 +123,27 @@ export async function renderReplay(shell: Shell): Promise<void> {
     picked = select.value;
     draw();
   });
+  const themeBtn = h('button', { class: 'btn bt-theme', type: 'button' }, '');
+  const applyTheme = (): void => {
+    const pref = localStorage.getItem('ngram.btTheme');
+    const dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.btTheme = dark ? 'dark' : 'light';
+    setPalette(dark);
+    themeBtn.textContent = dark ? 'Light mode' : 'Dark mode';
+  };
+  applyTheme();
+  themeBtn.addEventListener('click', () => {
+    localStorage.setItem('ngram.btTheme', document.documentElement.dataset.btTheme === 'dark' ? 'light' : 'dark');
+    applyTheme();
+    draw();
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (localStorage.getItem('ngram.btTheme') || !themeBtn.isConnected) return;
+    applyTheme();
+    draw();
+  });
   body.append(
-    h('div', { class: 'pagehead' }, h('h1', {}, 'Hannah backtest'), h('span', { class: 'sub' }, 'Real Kiwi chats from December, played again against a copy of Hannah to see whether a change to her setup would have helped.')),
+    h('div', { class: 'pagehead' }, h('h1', {}, 'Hannah backtest'), themeBtn, h('span', { class: 'sub' }, 'Real Kiwi chats from December, played again against a copy of Hannah to see whether a change to her setup would have helped.')),
     h('div', { class: 'bar' }, h('label', {}, 'Show ', select)),
     out,
   );
@@ -301,14 +334,16 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const low = chats.map((_, i) => Math.min(...baseCum.map((s) => s[i]!)));
     const high = chats.map((_, i) => Math.max(...baseCum.map((s) => s[i]!)));
     const curveEl = h('div', { class: 'bt-chart' });
-    out.append(section('Chats closed, added up over the month', 'Each line goes up by one every time a chat was closed without a person. The line that ends highest closed the most. The shaded area is the gap between the two "Hannah today" runs: a fix that ends inside it has not really changed anything.', curveEl));
+    const lineColor = (r: Run) => (r.version === 'actual' ? C.actual : r.baseline ? C.base : r.key === run.key ? C.pick : '#a78bdb');
+    const curveKey = h('div', { class: 'bt-legend' }, ...lineRuns.map((r) => { const dot = h('i', { class: 'bt-dot' }); dot.style.background = lineColor(r); return h('span', {}, dot, `${runName(r)}: `, h('strong', {}, String(cum(r).at(-1) ?? 0))); }));
+    out.append(section('Chats closed, added up over the month', 'Each line goes up by one every time a chat was closed without a person. The line that ends highest closed the most. The shaded area is the gap between the two "Hannah today" runs: a fix that ends inside it has not really changed anything. The number after each name is where its line ends.', curveKey, curveEl));
     const curve = echarts.init(curveEl);
     charts.push(curve);
     curve.setOption({
       animation: false,
-      grid: { left: 36, right: 16, top: 36, bottom: 28 },
-      tooltip: { ...TIP, trigger: 'axis' },
-      legend: { ...LEGEND, data: lineRuns.map(runName) },
+      grid: { left: 36, right: 16, top: 12, bottom: 28 },
+      tooltip: { ...TIP, trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: TXT.color, type: 'dashed' } } },
+      legend: { show: false },
       xAxis: { type: 'category', data: chats.map((c) => shortDate(c.date.slice(0, 10))), boundaryGap: false, ...CAT },
       yAxis: { type: 'value', minInterval: 1, ...VAL },
       series: [
@@ -318,7 +353,8 @@ export async function renderReplay(shell: Shell): Promise<void> {
               { type: 'line', data: high.map((v, i) => v - low[i]!), stack: 'band', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: C.base, opacity: 0.18 }, tooltip: { show: false }, silent: true },
             ]
           : []),
-        ...lineRuns.map((r) => ({ name: runName(r), type: 'line', step: 'end', symbol: 'none', data: cum(r), lineStyle: { width: r.key === run.key ? 3.5 : 2, cap: 'round', join: 'round', type: r.version === 'actual' ? 'dashed' : 'solid' }, color: r.version === 'actual' ? C.actual : r.baseline ? C.base : C.pick })),
+        ...lineRuns.map((r) => ({ name: runName(r), type: 'line', step: 'end', symbol: 'none', data: cum(r), lineStyle: { width: r.key === run.key ? 3.5 : 2, cap: 'round', join: 'round', type: r.version === 'actual' ? 'dashed' : 'solid' }, color: lineColor(r),
+          ...(r.key === run.key && !r.baseline ? { areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `${C.pick}55` }, { offset: 1, color: `${C.pick}00` }] } } } : {}) })),
       ],
     });
 
@@ -335,7 +371,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     charts.push(bars);
     bars.setOption({
       animation: false,
-      grid: { left: 40, right: 16, top: 36, bottom: 28 },
+      grid: { left: 40, right: 16, top: barRuns.length > 2 ? 62 : 40, bottom: 28 },
       tooltip: { ...TIP, trigger: 'axis', valueFormatter: (v: unknown) => (v === null || v === undefined ? 'no chats' : `${String(v)}%`) },
       legend: LEGEND,
       xAxis: { type: 'category', data: weeks.map((w) => shortDate(w)), ...CAT },
@@ -392,8 +428,8 @@ export async function renderReplay(shell: Shell): Promise<void> {
       out.append(section('Fix log: which chats each fix moved', 'Kept for every fix that has been tested. A chat counts as newly closed only if it closed with the fix and in neither run without one, and as lost only if it closed in both runs without a fix and not with it.',
         h('p', { class: 'bt-lead' }, take),
         h('p', { class: 'muted small bt-note' }, `${wobbly} of the ${ids.length} chats came out differently between the two runs with no fix at all, so they are left out of the counts above.`),
-        moved.length ? table(['Chat', 'Without a fix', ...tested.map((r) => fixName(r.version, r.lever))],
-          moved.map((id) => [h('span', {}, link(id), h('div', { class: 'muted small' }, words(topicOf.get(id) ?? ''))), baseClosed(id) ? `Closed, ${baseClosed(id)} of ${base.length} runs` : 'Not closed', ...tested.map((r) => mark(r, id))])) : h('div', { class: 'muted' }, 'No fix has clearly moved a chat yet.'),
+        moved.length ? h('div', { class: 'bt-narrow' }, table(['Chat', 'No fix', ...tested.map(short)],
+          moved.map((id) => [h('span', {}, link(id), h('div', { class: 'muted small' }, words(topicOf.get(id) ?? ''))), baseClosed(id) ? `Closed, ${baseClosed(id)} of ${base.length}` : 'Not closed', ...tested.map((r) => mark(r, id))]))) : h('div', { class: 'muted' }, 'No fix has clearly moved a chat yet.'),
       ));
     }
 
@@ -401,29 +437,39 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const mean = (f: (r: Run) => number) => (base.length ? base.reduce((n, r) => n + f(r), 0) / base.length : 0);
     const tidy = (v: number) => Math.round(v * 10) / 10;
     const baseName = isFix ? `Without the fix${base.length > 1 ? ' (average)' : ''}` : `Hannah today${base.length > 1 ? ' (average of runs)' : ''}`;
+    const trio: Array<{ name: string; cls: string; of: (g: (r: Run) => number) => number; n: number }> = [
+      ...(isFix ? [{ name: 'With the fix', cls: 'pick', of: (g: (r: Run) => number) => g(run), n: run.summary.n }] : []),
+      ...(base.length ? [{ name: baseName, cls: 'base', of: (g: (r: Run) => number) => mean(g), n: base[0]!.summary.n }] : []),
+      ...(actual ? [{ name: 'Real chats', cls: 'actual', of: (g: (r: Run) => number) => g(actual), n: actual.summary.n }] : []),
+    ];
+    const legend = () => h('div', { class: 'bt-legend' }, ...trio.map((t) => h('span', {}, h('i', { class: `bt-dot ${t.cls}` }), t.name)));
+    /** One block per category: a thin bar and its number for each of the runs being compared. */
     const bars3 = (cats: string[], value: (r: Run, i: number) => number): HTMLElement => {
-      const el = h('div', { class: 'bt-chart' });
-      el.style.height = `${70 + cats.length * (isFix ? 58 : 44)}px`;
-      queueMicrotask(() => {
-        const chart = echarts.init(el);
-        charts.push(chart);
-        const row = (f: (i: number) => number) => cats.map((_, i) => tidy(f(i)));
-        chart.setOption({
-          animation: false,
-          grid: { left: 8, right: 28, top: 34, bottom: 8, containLabel: true },
-          tooltip: { ...TIP, trigger: 'axis', axisPointer: { type: 'shadow' } },
-          legend: LEGEND,
-          xAxis: { type: 'value', minInterval: 1, ...VAL },
-          yAxis: { type: 'category', inverse: true, data: cats, ...CAT, axisLine: { show: false }, axisLabel: { ...TXT, color: '#2b2720', width: 120, overflow: 'break' } },
-          series: [
-            ...(isFix ? [{ name: 'With the fix', type: 'bar', ...BAR_H, color: C.pick, data: row((i) => value(run, i)), label: { show: true, position: 'right', ...TXT, color: '#2b2720', fontWeight: 600 } }] : []),
-            ...(base.length ? [{ name: baseName, type: 'bar', ...BAR_H, color: C.base, data: row((i) => mean((r) => value(r, i))), label: { show: true, position: 'right', ...TXT } }] : []),
-            ...(actual ? [{ name: 'Real chats', type: 'bar', ...BAR_H, color: C.actual, data: row((i) => value(actual, i)), label: { show: true, position: 'right', ...TXT } }] : []),
-          ],
-        });
-      });
-      return el;
+      const max = Math.max(1, ...cats.flatMap((_, i) => trio.map((t) => t.of((r) => value(r, i)))));
+      return h('div', { class: 'bt-meters' }, legend(), ...cats.map((cat, i) => h('div', { class: 'bt-meter' },
+        h('div', { class: 'bt-meter-name' }, cat),
+        ...trio.map((t) => {
+          const v = tidy(t.of((r) => value(r, i)));
+          const bar = h('div', { class: `bt-bar ${t.cls}` });
+          bar.style.width = `${(v / max) * 100}%`;
+          return h('div', { class: 'bt-meter-row', title: t.name }, h('div', { class: 'bt-track' }, bar), h('span', { class: 'bt-val' }, String(v)));
+        }))));
     };
+    /** One full-width bar per run, split by how the chats went. */
+    const split = (labels: string[]): HTMLElement => h('div', { class: 'bt-split' },
+      ...trio.map((t) => {
+        const bar = h('div', { class: 'bt-split-bar' });
+        for (const l of labels) {
+          const v = tidy(t.of((r) => r.summary.labels[l] ?? 0));
+          if (!v) continue;
+          const seg = h('div', { class: 'bt-seg', title: `${label(l)}: ${v}` }, (v / t.n) >= 0.07 ? String(v) : '');
+          seg.style.flex = `${v} 0 0`;
+          seg.style.background = OUTCOME[l] ?? '#9aa39f';
+          bar.append(seg);
+        }
+        return h('div', { class: 'bt-split-row' }, h('div', { class: 'bt-meter-name' }, t.name), bar);
+      }),
+      h('div', { class: 'bt-legend' }, ...labels.map((l) => { const dot = h('i', { class: 'bt-dot' }); dot.style.background = OUTCOME[l] ?? '#9aa39f'; return h('span', {}, dot, label(l)); })));
     const fold = (title: string, ...body: HTMLElement[]) => h('details', { class: 'bt-details' }, h('summary', {}, title), ...body);
     const lead = (text: string) => h('p', { class: 'bt-lead' }, text);
     const vs = (mine: number, theirs: number, fewer: string, more: string, same: string) => (mine < theirs ? fewer : mine > theirs ? more : same);
@@ -485,7 +531,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
         legend: LEGEND,
         xAxis: { type: 'category', data: rWeeks.map((w) => `${shortDate(w)} (${inWeek(w).length})`), ...CAT },
         yAxis: { type: 'value', ...VAL, axisLabel: { ...TXT, formatter: '{value}%' } },
-        series: bands.map(([name, test, color]) => ({ name, type: 'bar', stack: 'asks', barMaxWidth: 44, color, itemStyle: { borderColor: '#fffdf8', borderWidth: 2, borderRadius: 4 }, data: rWeeks.map((w) => share(w, test)) })),
+        series: bands.map(([name, test, color]) => ({ name, type: 'bar', stack: 'asks', barMaxWidth: 44, color, itemStyle: { borderColor: CARD, borderWidth: 2, borderRadius: 4 }, data: rWeeks.map((w) => share(w, test)) })),
       });
     }
 
@@ -510,7 +556,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const goodOf = (r: Run) => (r.summary.labels.resolved ?? 0) + (r.summary.labels.correct_handoff ?? 0);
     out.append(section('How the chats went', 'A reviewer model read every chat and put it in one of these groups.',
       lead(`${subject}, ${goodOf(run)} of ${run.summary.n} chats went the right way (solved, or handed off when they should be), against ${tidy(other(goodOf))} ${baseWord}.`),
-      bars3(allLabels.map(label), (r, i) => r.summary.labels[allLabels[i]!] ?? 0),
+      split(['resolved', 'correct_handoff', ...allLabels.filter((l) => l !== 'resolved' && l !== 'correct_handoff')]),
       fold('Details: every run, and replays that stopped early', table(
         ['Result', ...cols.map(runName)],
         [...allLabels.map((l) => [label(l), ...cols.map((r) => String(r.summary.labels[l] ?? 0))]), ['Harmful answers', ...cols.map((r) => String(r.summary.harm))], ['Chats', ...cols.map((r) => String(r.summary.n))], ['Replay ran out of turns', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'max_turns'))))], ['Replay stopped early (could not follow the real chat)', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'diverged'))))]],

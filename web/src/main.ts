@@ -74,6 +74,7 @@ async function start(): Promise<void> {
       return;
     }
     navBacktest.className = location.pathname.startsWith('/backtest') ? 'on' : '';
+    if (!location.pathname.startsWith('/backtest')) delete document.documentElement.dataset.btTheme; // dark mode is the backtest page's own
     if (location.pathname.startsWith('/backtest')) {
       navHome.className = '';
       navChart.className = '';
