@@ -55,21 +55,41 @@ def topup(base):
         return json.load(open(TOPUP))
     rows = [json.loads(l) for l in open(COMPACT)]
     topics = json.load(open(os.path.join(replay.DATA, "topics.json")))
+    gp = os.path.join("results", "groups.json")
+    groups = json.load(open(gp))
+    closed_real = lambda r: bool((r.get("metrics") or {}).get("intercom_resolved"))
     held = [r for r in rows if r.get("set") == "B"]
+    by = {str(r["id"]): r for r in rows}
     pool = [str(r["id"]) for r in held
             if topics.get(str(r["id"]), "other") not in SKIP_TOPICS
             and not any(LINK.search(t["text"]) for t in r["turns"] if t["role"] == "merchant")]
     pool.sort()
     random.Random(SEED).shuffle(pool)
-    chosen, read, at = [], {}, 0
-    while len(chosen) < WANT and at < len(pool):
-        batch = pool[at:at + (36 if at == 0 else 16)]
-        at += len(batch)
-        fixlab.set_state(phase=f"sorting held-back chats ({len(read) + len(batch)} read)")
-        save(os.path.join("jobs", "ids.json"), batch)
-        step("replay.py", "answer-key", "--version", "x", "--ids", "jobs/ids.json", "--parallel", "4")
-        read.update(fixlab.groups(set(batch)))
-        chosen = [i for i in pool[:at] if read.get(i, {}).get("group") == "fixable"][:WANT]
+    # Keep the mix of the first fixable chats: the same share that Hannah did not close in real life.
+    # Without this the pick is all chats she already closed, which leave a fix nothing to show.
+    first = [by[i] for i, g in groups.items() if g["group"] == "fixable" and i in by and by[i].get("set") == "A"]
+    want_open = round(WANT * sum(1 for r in first if not closed_real(r)) / max(1, len(first)))
+    cache_path = os.path.join("jobs", "read_groups.json")
+    read = json.load(open(cache_path)) if os.path.exists(cache_path) else {}
+
+    def fixable(ids, want):
+        got, at = [], 0
+        while len(got) < want and at < len(ids):
+            batch = [i for i in ids[at:at + 16]]
+            at += len(batch)
+            new = [i for i in batch if i not in read]
+            if new:
+                fixlab.set_state(phase=f"sorting held-back chats ({len(read) + len(new)} read)")
+                save(os.path.join("jobs", "ids.json"), new)
+                step("replay.py", "answer-key", "--version", "x", "--ids", "jobs/ids.json", "--parallel", "4")
+                read.update(fixlab.groups(set(new)))
+                save(cache_path, read)
+            got = [i for i in ids[:at] if read.get(i, {}).get("group") == "fixable"][:want]
+        return got
+
+    opened = fixable([i for i in pool if not closed_real(by[i])], want_open)
+    closed = fixable([i for i in pool if closed_real(by[i])], WANT - len(opened))
+    chosen = opened + closed
     if len(chosen) < WANT:
         raise RuntimeError(f"only {len(chosen)} fixable chats found in the held-back set")
     # move them into the practice set
@@ -83,11 +103,16 @@ def topup(base):
                 r["topup"] = True
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     os.replace(COMPACT + ".tmp", COMPACT)
-    gp = os.path.join("results", "groups.json")
-    groups = json.load(open(gp))
     groups.update({i: read[i] for i in chosen})
     save(gp, groups)
-    by = {str(r["id"]): r for r in rows}
+    # results left by an earlier pick for chats that are not practice chats: set them aside, do not delete
+    keep = {str(r["id"]) for r in rows if r.get("set") == "A"}
+    for folder in (os.path.join("results", base, "run1"), os.path.join("results", base, "run2"), os.path.join("results", "original")):
+        for f in os.listdir(folder) if os.path.isdir(folder) else []:
+            if f.endswith(".json") and f[:-5] not in keep:
+                away = os.path.join("results", "unused-topup", os.path.relpath(folder, "results"))
+                os.makedirs(away, exist_ok=True)
+                os.replace(os.path.join(folder, f), os.path.join(away, f))
     for i in chosen:   # the same saved lookups the first 50 have (none of these sent a product link)
         a = by[i].get("contact_attrs") or {}
         out = os.path.join(replay.DATA, "lookups", f"{i}.json")
@@ -95,6 +120,7 @@ def topup(base):
             save(out, {"Shopify Theme and Version": {"result": {k: v for k, v in a.items() if "theme" in k.lower()}},
                        "ST Data Tower": {"missing": True, "why": "not wired"}})
     info = {"ids": chosen, "added": fixlab.now(), "held_before": len(held), "pool": len(pool), "read": len(read),
+            "not_closed_in_real_life": len(opened), "wanted_not_closed": want_open,
             "read_groups": {g: sum(1 for v in read.values() if v["group"] == g) for g in fixlab.GROUPS},
             "topics": {t: sum(1 for i in chosen if topics.get(i, "other") == t) for t in sorted({topics.get(i, "other") for i in chosen})}}
     save(os.path.join("jobs", "ids.json"), chosen)
