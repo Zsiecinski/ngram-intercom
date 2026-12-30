@@ -416,3 +416,6 @@ table.bt th { color: var(--muted); font-weight: 600; border-top: 0; white-space:
   .bt-stat-num { grid-column: 2; grid-row: 1 / span 2; font-size: 30px; }
   .bt-chip { grid-column: 1 / -1; justify-self: start; }
 }
+
+.bt-yes { color: #2f7a4d; font-weight: 600; }
+.bt-no { color: #a2452c; }

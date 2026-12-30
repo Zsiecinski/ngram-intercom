@@ -58,31 +58,47 @@ def suggest(base, dry=False):
 
     base_runs = scores(base)
     base_closed = [closed(r) for r in base_runs.values()]
-    tried = []
-    for path in sorted(glob.glob(os.path.join("levers", "*.json"))):
-        lv = json.load(open(path))
-        version = build_setup.build(path)[0]
-        runs = scores(version)
-        tried.append({"name": lv.get("name"), "what_it_tried": lv.get("summary"), "rewrote": list((lv.get("replace") or {}).keys()),
-                      "closed_without_a_person": [closed(r) for r in runs.values()] or "not run yet"})
-
     gp = os.path.join("results", "groups.json")
     fix = json.load(open(gp)) if os.path.exists(gp) else {}
+    fixable = lambda cid: fix.get(cid, {}).get("group", "fixable") == "fixable"
+    was = lambda runs, cid: [bool(r[cid]["score"].get("intercom_resolved")) for r in runs.values() if cid in r]
+    ids = sorted({cid for r in base_runs.values() for cid in r if fixable(cid)})
+    # The log: for every tested fix, which fixable chats it clearly moved against both runs without a fix.
+    tried, levers, with_fix = [], {}, {}
+    for path in sorted(glob.glob(os.path.join("levers", "*.json"))):
+        lv = json.load(open(path))
+        key = os.path.basename(path)[:-5]
+        levers[key] = lv
+        version = build_setup.build(path)[0]
+        runs = scores(version)
+        row = {"name": key, "what_it_tried": lv.get("summary"), "rewrote": list((lv.get("replace") or {}).keys()), "combines": lv.get("combines") or []}
+        if runs:
+            got = {cid: was(runs, cid) for cid in ids}
+            with_fix[key] = got
+            row["closed_without_a_person_of_fixable"] = sum(1 for v in got.values() if v and all(v))
+            row["chats_it_newly_closed"] = [c for c in ids if got[c] and all(got[c]) and not any(was(base_runs, c))]
+            row["chats_it_lost"] = [c for c in ids if got[c] and not any(got[c]) and all(was(base_runs, c))]
+        else:
+            row["result"] = "not run yet"
+        tried.append(row)
     seen, cases = set(), []
     for run, chats in base_runs.items():
         for cid, d in chats.items():
             label = d["score"].get("label")
-            if label in BAD and cid not in seen and fix.get(cid, {}).get("group", "fixable") == "fixable":
+            if label in BAD and cid not in seen and fixable(cid):
                 seen.add(cid)
-                cases.append({"topic": topics.get(cid, "other"), "result": label, "reviewer_note": d["score"].get("reason"),
+                cases.append({"id": cid, "closed_without_a_person": {"no fix": was(base_runs, cid), **{k: v[cid] for k, v in with_fix.items() if v.get(cid)}}, "topic": topics.get(cid, "other"), "result": label, "reviewer_note": d["score"].get("reason"),
                               "chat": json.dumps(d.get("convo"), ensure_ascii=False)[:3500]})
     cases = cases[:40]
 
     system = (
         "You improve the written guidance of Hannah, a customer support AI agent for a Shopify size chart app. "
         "You are given her current guidance, replayed chats that went badly with a reviewer's note on each, and fixes already tried. "
-        "Find the causes that guidance could fix, then propose FIVE different fixes, each aimed at a different cause or a clearly different approach. "
-        "Each fix is a full rewrite of exactly one existing guidance item into a clearer step by step procedure. Two fixes may rewrite the same item only if they take different approaches. "
+        "For each fix already tried you also get a log of which chats it newly closed and which it lost, and each chat shows whether it closed with no fix and with each tried fix. Learn from that log: build on what worked and avoid what lost chats. "
+        "Find the causes that guidance could fix, then propose the FIVE fixes with the most likely impact, each aimed at a different cause or a clearly different approach. "
+        "A fix is one of two kinds. A new fix is a full rewrite of exactly one existing guidance item into a clearer step by step procedure. "
+        "A combo merges two or more tested fixes that newly closed different chats, so their gains may add up: propose a combo only when the log supports it, and say in the summary which fixes it merges and why. "
+        "Two fixes may rewrite the same item only if they take different approaches. "
         "Rules: never switch anything off or remove a duty; no one line patches; "
         "do not repeat or lightly reword a fix already tried; Hannah cannot look up billing or charges; "
         "a merchant who asks for a person must still be passed on; write no merchant names, shop names or quotes from chats; "
@@ -93,7 +109,10 @@ def suggest(base, dry=False):
         "target: the key of the guidance item to rewrite, such as guidance:13\n"
         "summary: 2 to 3 short sentences on one line, in plain English for a non technical reader, on what Hannah will now do differently\n"
         "why: one or two short plain sentences on one line, on what went wrong in the chats\n"
-        "--- NEW TEXT ---\nthe complete new text of that guidance item, on as many lines as it needs\n=== END ==="
+        "--- NEW TEXT ---\nthe complete new text of that guidance item, on as many lines as it needs\n=== END ===\n"
+        "For a combo, add one line before the summary, 'combine: ' followed by the exact names of the tested fixes joined by commas. "
+        "If the fixes in a combo rewrote different items, leave target and the new text empty: their tested texts are used as they are. "
+        "If they rewrote the same item, give that item as target and write one new text that carries the duties of both."
     )
     user = "\n\n".join([
         "GUIDANCE ITEMS YOU MAY REWRITE (key: title):\n" + "\n".join(f"guidance:{g['i']}: {g['title']}" for g in live),
@@ -120,7 +139,7 @@ def suggest(base, dry=False):
         fx = {"new_text": text.strip()}
         for line in head.strip().splitlines():
             k, sep, v = line.partition(":")
-            if sep and k.strip() in ("name", "title", "likely_chats", "target", "summary", "why"):
+            if sep and k.strip() in ("name", "title", "likely_chats", "target", "summary", "why", "combine"):
                 fx[k.strip()] = v.strip()
         fixes.append(fx)
     out = {"fixes": fixes}
@@ -131,8 +150,26 @@ def suggest(base, dry=False):
     good = []
     for fx in out.get("fixes", []):
         target, text = str(fx.get("target", "")), clean(fx.get("new_text"))
-        if target not in keys or len(text) < 300:
+        parts = sorted({p.strip() for p in str(fx.get("combine", "")).split(",") if p.strip()})
+        if parts:
+            if len(parts) < 2 or any(p not in with_fix for p in parts):
+                continue
+            replace, clash = {}, set()
+            for p in parts:
+                for k, v in (levers[p].get("replace") or {}).items():
+                    if k in replace and replace[k] != v:
+                        clash.add(k)
+                    replace[k] = v
+            if clash - {target} or (clash and len(text) < 300) or any(k not in keys for k in replace):
+                continue
+            if clash:
+                replace[target] = text
+            if any(sorted(lv.get("combines") or []) == parts for lv in levers.values()):
+                continue  # this exact combo was already tested
+        elif target not in keys or len(text) < 300:
             continue
+        else:
+            replace = {target: text}
         name = re.sub(r"[^a-z0-9]+", "-", str(fx.get("name", "")).lower()).strip("-")[:36] or "fix"
         base_name, n = name, 2
         while name in taken or not NAME.match(name):
@@ -143,7 +180,7 @@ def suggest(base, dry=False):
         except (TypeError, ValueError):
             likely = 0
         good.append({"name": name, "title": clean(fx.get("title")) or name.replace("-", " "), "summary": clean(fx.get("summary")), "why": clean(fx.get("why")),
-                     "replace": {target: text}, "likely": likely, "cases_read": len(cases)})
+                     "replace": replace, "combines": parts, "likely": likely, "cases_read": len(cases)})
     if not good:
         raise RuntimeError("no usable proposal came back")
     # A new batch replaces proposals that were never run.

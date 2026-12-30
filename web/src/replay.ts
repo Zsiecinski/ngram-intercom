@@ -121,7 +121,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
   main.classList.add('bt-page');
 
   // Fix lab: propose the next fix and run it, each only on a button press.
-  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number }
+  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number; changes: Array<{ title: string; oldText: string; newText: string }>; combines: string[] }
   interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
   interface Lab { job: Job | null; proposals: Proposal[]; cost: { suggest: number; run: number } }
   const labBody = h('div');
@@ -178,8 +178,9 @@ export async function renderReplay(shell: Shell): Promise<void> {
         p.rank ? h('p', { class: 'muted small bt-note' }, `Ranked ${p.rank} of ${p.of}. Its own estimate: could turn around about ${p.likely} of the ${p.casesRead} fixable chats that went badly. That is a guess until it is tested.`) : null,
         h('p', { class: 'bt-p' }, h('strong', {}, 'What it would try: '), p.summary),
         h('p', { class: 'bt-p' }, h('strong', {}, 'Why: '), p.why),
-        h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites one piece of guidance: "${p.targetTitle}". See old and new`),
-          h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, p.oldText)), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, p.newText)))),
+        p.combines.length ? h('p', { class: 'bt-p' }, h('span', { class: 'tag feature' }, 'Combo'), ` Merges fixes already tested: ${p.combines.map((c) => c.replace(/[-_]/g, ' ')).join(' + ')}.`) : null,
+        ...p.changes.map((ch) => h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites ${p.changes.length > 1 ? 'a' : 'one'} piece of guidance: "${ch.title}". See old and new`),
+          h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, ch.oldText)), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, ch.newText))))),
         h('div', { class: 'bar' }, run, drop),
         h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays all the practice chats once with this fix, then adds the result to this page as a new fix.`),
       ));
@@ -187,7 +188,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest five new fixes' : 'Suggest five fixes');
     suggest.disabled = running;
     suggest.addEventListener('click', () => void act('suggest'));
-    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the fixable chats that went wrong and the fixes already tried, then puts five proposed fixes here, best bet first. It replaces any proposals not yet run. It does not run anything.`));
+    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the fixable chats that went wrong and the fix log (which chats each tested fix moved), then puts five proposed fixes here, best bet first. Some may be combos of tested fixes. It replaces any proposals not yet run. It does not run anything.`));
   }
   void loadLab();
 
@@ -360,6 +361,31 @@ export async function renderReplay(shell: Shell): Promise<void> {
       );
     }
     out.append(section('Chats that changed', `Chats that came out differently between two runs, with the reviewer model's note on each. Fixes tried so far: ${data.fixesTried}.`, flipBox));
+
+    // 4b. the fix log: what each tested fix clearly moved, against both runs without a fix
+    const tested = data.runs.filter((r) => !r.baseline && r.version !== 'actual' && r.set === run.set && r.run === 1);
+    if (tested.length && base.length) {
+      const ids = data.chats.filter((c) => base.every((r) => c.id in r.scores)).map((c) => c.id);
+      const baseClosed = (id: string) => base.filter((r) => r.scores[id]?.ires).length;
+      const gained = (r: Run) => ids.filter((id) => r.scores[id]?.ires && baseClosed(id) === 0);
+      const lost = (r: Run) => ids.filter((id) => r.scores[id] && !r.scores[id]!.ires && baseClosed(id) === base.length);
+      const moved = ids.filter((id) => tested.some((r) => gained(r).includes(id) || lost(r).includes(id)));
+      const anyGain = ids.filter((id) => tested.some((r) => gained(r).includes(id)));
+      const allGain = anyGain.filter((id) => tested.every((r) => gained(r).includes(id)));
+      const wobbly = ids.filter((id) => baseClosed(id) > 0 && baseClosed(id) < base.length).length;
+      const short = (r: Run) => `Fix ${fixNumber.get(r.version) ?? '?'}`;
+      const n = (count: number) => `${count} ${count === 1 ? 'chat' : 'chats'}`;
+      const take = tested.map((r) => `${short(r)} newly closed ${gained(r).length} and lost ${lost(r).length}`).join('. ') + '.'
+        + (tested.length > 1 ? ` Between them the fixes newly closed ${n(anyGain.length)}; ${allGain.length} of those closed under every fix. ${anyGain.length > allGain.length ? 'The rest were won by only some fixes, which is what a combo would try to keep.' : 'They won the same chats, so a combo of them has little to add.'}` : '');
+      const mark = (r: Run, id: string) => h('span', { class: r.scores[id]?.ires ? 'bt-yes' : 'bt-no' }, r.scores[id]?.ires ? 'Closed' : 'Not closed');
+      const topicOf = new Map(data.chats.map((c) => [c.id, c.topic]));
+      out.append(section('Fix log: which chats each fix moved', 'Kept for every fix that has been tested. A chat counts as newly closed only if it closed with the fix and in neither run without one, and as lost only if it closed in both runs without a fix and not with it.',
+        h('p', { class: 'bt-lead' }, take),
+        h('p', { class: 'muted small bt-note' }, `${wobbly} of the ${ids.length} chats came out differently between the two runs with no fix at all, so they are left out of the counts above.`),
+        moved.length ? table(['Chat', 'Without a fix', ...tested.map((r) => fixName(r.version, r.lever))],
+          moved.map((id) => [h('span', {}, link(id), h('div', { class: 'muted small' }, words(topicOf.get(id) ?? ''))), baseClosed(id) ? `Closed, ${baseClosed(id)} of ${base.length} runs` : 'Not closed', ...tested.map((r) => mark(r, id))])) : h('div', { class: 'muted' }, 'No fix has clearly moved a chat yet.'),
+      ));
+    }
 
     // 5 to 7: one bar chart each, a plain takeaway on top, the full table under Details
     const mean = (f: (r: Run) => number) => (base.length ? base.reduce((n, r) => n + f(r), 0) / base.length : 0);
