@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { FastifyRequest } from 'fastify';
 import { loadReport, type Report } from '../replay/results.js';
 import { HttpError, type RouteModule } from './app.js';
@@ -9,6 +12,60 @@ export interface ReplayOptions {
   dataDir: string;
   /** The only login that may read the results. Empty switches the page off. */
   user: string;
+  /** Starts a fixlab job and returns its process id. Tests pass a fake. */
+  launch?: (args: string[]) => number;
+}
+
+/** Rough token cost of one press, shown on the page before the button. */
+const COST = { suggest: 100_000, run: 2_750_000 };
+const NAME = /^[a-z0-9][a-z0-9-]{2,40}$/;
+
+interface JobState {
+  kind: 'suggest' | 'run';
+  name?: string;
+  status: 'running' | 'done' | 'failed';
+  started: string;
+  finished?: string;
+  pid?: number;
+  usageFrom?: number;
+  base?: string;
+  version?: string;
+  phase?: string;
+  error?: string;
+}
+
+function readJson(path: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function alive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The job runs with a bare environment: no API key, so the Claude Code CLI stays on its own login. */
+function defaultLaunch(harnessDir: string, dataDir: string): (args: string[]) => number {
+  return (args) => {
+    mkdirSync(join(harnessDir, 'jobs'), { recursive: true });
+    const log = openSync(join(harnessDir, 'jobs', 'fixlab.log'), 'a');
+    const child = spawn('python3', [resolve('scripts/backtest/fixlab.py'), ...args], {
+      cwd: harnessDir,
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8', BACKTEST_HARNESS: resolve(harnessDir), BACKTEST_DATA: resolve(dataDir), PYTHONDONTWRITEBYTECODE: '1' },
+      detached: true,
+      stdio: ['ignore', log, log],
+    });
+    child.unref();
+    return child.pid ?? 0;
+  };
 }
 
 /**
@@ -32,6 +89,103 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
       const now = ctx.now();
       if (!cached || now - cached.at > 30) cached = { at: now, report: loadReport(opts.harnessDir, opts.dataDir) };
       return { intercomAppId: ctx.deps.intercomAppId, ...cached.report };
+    });
+
+    // Fix lab: suggest the next fix, or run one. Only ever started by a button press, one job at a time.
+    const stateFile = join(opts.harnessDir, 'jobs', 'state.json');
+    const launch = opts.launch ?? defaultLaunch(opts.harnessDir, opts.dataDir);
+    const usageLines = (): string[] => {
+      try {
+        return readFileSync(join(opts.harnessDir, 'results', 'usage.jsonl'), 'utf8').split('\n').filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    const count = (dir: string, scored = false): number => {
+      try {
+        const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
+        return scored ? files.filter((f) => readJson(join(dir, f))?.score).length : files.length;
+      } catch {
+        return 0;
+      }
+    };
+    const job = (): (JobState & { played: number; scored: number; total: number; tokens: number }) | null => {
+      const state = readJson(stateFile) as JobState | null;
+      if (!state) return null;
+      if (state.status === 'running' && !alive(state.pid)) {
+        // The job may have just written its own ending; read once more before calling it stopped.
+        const again = readJson(stateFile) as JobState | null;
+        if (again && again.status !== 'running') Object.assign(state, again);
+        else {
+          Object.assign(state, { status: 'failed', finished: new Date().toISOString(), error: 'The job stopped before it finished (the site may have restarted). Press the button again: chats already played are kept.' });
+          writeFileSync(stateFile, JSON.stringify(state, null, 1));
+        }
+      }
+      const tokens = usageLines().slice(state.usageFrom ?? 0).reduce((n, line) => {
+        try {
+          const u = JSON.parse(line) as Record<string, number>;
+          return n + (u.in ?? 0) + (u.cw ?? 0) + (u.cr ?? 0) + (u.out ?? 0);
+        } catch {
+          return n;
+        }
+      }, 0);
+      const runDir = state.version ? join(opts.harnessDir, 'results', state.version, 'run1') : '';
+      return { ...state, played: runDir ? count(runDir) : 0, scored: runDir ? count(runDir, true) : 0, total: state.base ? count(join(opts.harnessDir, 'results', state.base, 'run1')) : 0, tokens };
+    };
+    const proposals = () => {
+      const dir = join(opts.harnessDir, 'proposals');
+      const guidance = (readJson(join(opts.harnessDir, 'settings', 'guidance', 'all_guidance.json')) ?? []) as unknown as Array<{ i: number; title: string; text: string }>;
+      const list = (): string[] => {
+        try {
+          return readdirSync(dir).filter((f) => f.endsWith('.json'));
+        } catch {
+          return [];
+        }
+      };
+      return list().flatMap((f) => {
+        const p = readJson(join(dir, f));
+        const name = f.slice(0, -5);
+        if (!p || !NAME.test(name)) return [];
+        const [target, newText] = Object.entries((p.replace ?? {}) as Record<string, string>)[0] ?? ['', ''];
+        const old = Array.isArray(guidance) ? guidance.find((g) => `guidance:${g.i}` === target) : undefined;
+        return [{ name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0) }];
+      }).sort((x, y) => y.proposedAt.localeCompare(x.proposedAt));
+    };
+    const start = (req: FastifyRequest, kind: 'suggest' | 'run', name?: string) => {
+      check(req);
+      // A custom header cannot be sent by another site's form or link, so a press can only come from this page.
+      if (req.headers['x-backtest-action'] !== '1') throw new HttpError(400, 'Missing action header');
+      if (job()?.status === 'running') throw new HttpError(409, 'A job is already running. Wait for it to finish.');
+      const base = loadReport(opts.harnessDir, opts.dataDir).baseline;
+      if (!base) throw new HttpError(409, 'There is no baseline run to compare with yet.');
+      if (kind === 'run' && (!name || !NAME.test(name) || !existsSync(join(opts.harnessDir, 'proposals', `${name}.json`)))) throw new HttpError(404, 'No such proposal');
+      mkdirSync(join(opts.harnessDir, 'jobs'), { recursive: true });
+      const state: JobState = { kind, name, status: 'running', started: new Date().toISOString(), usageFrom: usageLines().length, base };
+      writeFileSync(stateFile, JSON.stringify(state, null, 1));
+      state.pid = launch(kind === 'run' ? ['run', '--name', name!, '--base', base] : ['suggest', '--base', base]);
+      // The job may already have written its ending; only add the pid to a state that is still ours.
+      const current = (readJson(stateFile) as JobState | null) ?? state;
+      writeFileSync(stateFile, JSON.stringify({ ...current, pid: state.pid }, null, 1));
+      cached = null;
+      return { ok: true };
+    };
+    app.get('/api/backtest/lab', async (req) => {
+      check(req);
+      const j = job();
+      if (j && j.status !== 'running') cached = null;
+      return { job: j, proposals: proposals(), cost: COST };
+    });
+    app.post('/api/backtest/lab/suggest', async (req) => start(req, 'suggest'));
+    app.post<{ Body: { name?: string } }>('/api/backtest/lab/run', async (req) => start(req, 'run', req.body?.name));
+    app.post<{ Body: { name?: string } }>('/api/backtest/lab/discard', async (req) => {
+      check(req);
+      if (req.headers['x-backtest-action'] !== '1') throw new HttpError(400, 'Missing action header');
+      const name = req.body?.name ?? '';
+      const file = join(opts.harnessDir, 'proposals', `${name}.json`);
+      if (!NAME.test(name) || !existsSync(file)) throw new HttpError(404, 'No such proposal');
+      mkdirSync(join(opts.harnessDir, 'proposals', 'discarded'), { recursive: true });
+      renameSync(file, join(opts.harnessDir, 'proposals', 'discarded', `${name}.json`));
+      return { ok: true };
     });
   };
 }

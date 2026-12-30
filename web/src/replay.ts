@@ -100,6 +100,76 @@ export async function renderReplay(shell: Shell): Promise<void> {
   const charts: echarts.ECharts[] = [];
   new ResizeObserver(() => charts.forEach((c) => c.resize())).observe(main);
 
+  // Fix lab: propose the next fix and run it, each only on a button press.
+  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number }
+  interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
+  interface Lab { job: Job | null; proposals: Proposal[]; cost: { suggest: number; run: number } }
+  const labBody = h('div');
+  const labEl = section('Try another fix', 'Nothing here runs until you press a button. It all happens on the test copy: nothing changes in Intercom or in the live Hannah.', labBody);
+  const tok = (n: number) => (n >= 100_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}k`);
+  let labTimer = 0;
+  let wasRunning = false;
+  const act = async (path: string, payload: Record<string, string> = {}): Promise<void> => {
+    const r = await fetch(`/api/backtest/lab/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-backtest-action': '1' }, body: JSON.stringify(payload) });
+    if (!r.ok) window.alert(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'That did not work. Try again in a moment.');
+    await loadLab();
+  };
+  async function loadLab(): Promise<void> {
+    window.clearTimeout(labTimer);
+    const r = await fetch('/api/backtest/lab');
+    if (!r.ok) return;
+    const lab = (await r.json()) as Lab;
+    const job = lab.job;
+    const running = job?.status === 'running';
+    if (wasRunning && job?.status === 'done' && job.kind === 'run') {
+      window.location.reload();
+      return;
+    }
+    wasRunning = running;
+    clear(labBody);
+    if (job && running) {
+      const what = job.kind === 'suggest'
+        ? 'Reading the chats that went wrong and writing a proposal. This usually takes a few minutes.'
+        : job.phase === 'scoring'
+          ? `Chats played. The reviewer is now reading them: ${job.scored} of ${job.total} done.`
+          : `Playing the chats again with the fix: ${job.played} of ${job.total} done.`;
+      const done = job.kind === 'run' && job.total ? Math.round(((job.played + job.scored) / (job.total * 2)) * 100) : 0;
+      labBody.append(
+        h('p', { class: 'bt-lead' }, h('span', { class: 'tag feature' }, 'Running'), ' ', what),
+        job.kind === 'run' ? h('div', { class: 'bt-progress' }, h('div', { style: `width:${done}%` })) : '',
+        h('p', { class: 'muted small' }, `Tokens used so far: ${tok(job.tokens)}. This page updates by itself; you can leave and come back.`),
+      );
+      labTimer = window.setTimeout(() => void loadLab(), 10_000);
+    } else if (job?.status === 'failed') {
+      labBody.append(h('p', { class: 'bt-lead' }, h('span', { class: 'tag issue' }, 'Stopped'), ' ', job.error ?? 'The last job did not finish.', ` Tokens used: ${tok(job.tokens)}.`));
+    } else if (job?.status === 'done') {
+      labBody.append(h('p', { class: 'muted small' }, job.kind === 'run' ? `Last test finished and is in the "Show" list at the top. It used ${tok(job.tokens)} tokens.` : `Last proposal used ${tok(job.tokens)} tokens.`));
+    }
+    for (const p of lab.proposals) {
+      const run = h('button', { class: 'btn primary', type: 'button' }, 'Run this test');
+      run.disabled = running;
+      run.addEventListener('click', () => {
+        if (window.confirm(`Run "${p.title}" on the 50 practice chats? It uses about ${tok(lab.cost.run)} tokens and takes roughly 10 to 15 minutes.`)) void act('run', { name: p.name });
+      });
+      const drop = h('button', { class: 'btn link', type: 'button' }, 'Discard');
+      drop.addEventListener('click', () => void act('discard', { name: p.name }));
+      labBody.append(h('div', { class: 'bt-proposal' },
+        h('h3', { class: 'bt-h3' }, `Proposed fix: ${p.title}`),
+        h('p', { class: 'bt-p' }, h('strong', {}, 'What it would try: '), p.summary),
+        h('p', { class: 'bt-p' }, h('strong', {}, 'Why: '), p.why),
+        h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites one piece of guidance: "${p.targetTitle}". See old and new`),
+          h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, p.oldText)), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, p.newText)))),
+        h('div', { class: 'bar' }, run, drop),
+        h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays the 50 practice chats once with this fix, then adds the result to this page as a new fix.`),
+      ));
+    }
+    const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest a different fix' : 'Suggest next fix');
+    suggest.disabled = running;
+    suggest.addEventListener('click', () => void act('suggest'));
+    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the chats that went wrong and the fixes already tried, then puts one proposed fix here in plain words. It does not run anything.`));
+  }
+  void loadLab();
+
   function draw(): void {
     charts.splice(0).forEach((c) => c.dispose());
     clear(out);
@@ -413,6 +483,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     out.append(section('What each fix changed', "The piece of Hannah's guidance each fix rewrote, old and new side by side. Only the test copy is changed, never the live Hannah.", changed));
 
     // 9. runs and their sample
+    out.children[0]?.after(labEl);
     out.append(section('All runs', 'Practice chats (set A) are the 50 we try fixes on. Held-back chats (set B) are 178 more that stay untouched until a fix is chosen, to check it for real.', table(
       ['Run', 'When', 'Code', 'Chats used', 'Chats', 'Closed without a person', 'Actually solved', 'Against Hannah today'],
       data.runs.map((r) => [runName(r), r.ranOn ? shortDate(r.ranOn) : 'December chats', r.version === 'actual' ? '–' : h('span', { class: 'muted small' }, r.version), setTag(r.set), String(r.summary.n), pct(r.summary.intercom.rate, 0), pct(r.summary.real.rate, 0), r.baseline || r.version === 'actual' || !b1 || r.set !== b1.set ? '–' : pp(r.summary.intercom.rate - b1.summary.intercom.rate)]),

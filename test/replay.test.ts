@@ -89,4 +89,31 @@ describe('replay backtest results', () => {
     const off = buildApp(deps, [replayRoutes({ harnessDir: dirs.harness, dataDir: dirs.data, user: '' })]);
     expect((await off.inject({ method: 'GET', url: '/api/backtest', headers: { 'x-remote-user': '' } })).statusCode).toBe(404);
   });
+
+  it('fix lab: starts one job per press, only for the one login, only from the page', async () => {
+    const fresh = build();
+    const deps = { db: openDb(':memory:'), intercomAppId: 'appid1', minDenominator: 20, lists };
+    const launched: string[][] = [];
+    const app = buildApp(deps, [replayRoutes({ harnessDir: fresh.harness, dataDir: fresh.data, user: 'zach', launch: (args) => (launched.push(args), process.pid) })]);
+    const zach = { 'x-remote-user': 'zach' };
+    const press = { ...zach, 'x-backtest-action': '1' };
+    mkdirSync(join(fresh.harness, 'proposals'), { recursive: true });
+    writeFileSync(join(fresh.harness, 'proposals', 'ask-once.json'), JSON.stringify({ name: 'ask-once', title: 'Ask once', summary: 'Asks one question.', why: 'Asked twice in 4 chats.', replace: { 'guidance:13': 'rewritten' }, proposed_at: '2026-12-30T07:00:00+00:00' }));
+    const lab = await app.inject({ method: 'GET', url: '/api/backtest/lab', headers: zach });
+    expect(lab.json().job).toBeNull();
+    expect(lab.json().proposals[0]).toMatchObject({ name: 'ask-once', targetTitle: 'Missing documentation', oldText: 'old text', newText: 'rewritten' });
+    expect((await app.inject({ method: 'GET', url: '/api/backtest/lab', headers: { 'x-remote-user': 'austin' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/suggest', headers: { 'x-remote-user': 'austin', 'x-backtest-action': '1' }, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/suggest', headers: zach, payload: {} })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/run', headers: press, payload: { name: '../levers/answer-first' } })).statusCode).toBe(404);
+    expect(launched).toEqual([]);
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/run', headers: press, payload: { name: 'ask-once' } })).statusCode).toBe(200);
+    expect(launched).toEqual([['run', '--name', 'ask-once', '--base', BASE]]);
+    const running = (await app.inject({ method: 'GET', url: '/api/backtest/lab', headers: zach })).json().job;
+    expect(running).toMatchObject({ kind: 'run', status: 'running', total: 12 });
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/suggest', headers: press, payload: {} })).statusCode).toBe(409);
+    expect(launched.length).toBe(1);
+    expect((await app.inject({ method: 'POST', url: '/api/backtest/lab/discard', headers: press, payload: { name: 'ask-once' } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/backtest/lab', headers: zach })).json().proposals).toEqual([]);
+  });
 });

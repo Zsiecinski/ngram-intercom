@@ -358,6 +358,11 @@ table.bt th { color: var(--muted); font-weight: 600; border-top: 0; white-space:
 .bt-quality .tag { margin-left: 0; font-size: 12.5px; }
 .bt-narrow table.bt { min-width: 0; }
 .bt-narrow table.bt th { white-space: normal; vertical-align: bottom; }
+.bt-proposal { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 14px; background: #fffdf8; }
+.bt-proposal .bar { margin: 10px 0 6px; }
+.bt-suggest { margin: 4px 0 6px; }
+.bt-progress { height: 8px; border-radius: 999px; background: #ece6da; overflow: hidden; margin: 0 0 8px; }
+.bt-progress > div { height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.4s; }
 .bt-worse { color: var(--up); font-weight: 600; }
 .tile.bt-pick { border-color: var(--accent); }
 .bt-change { margin-bottom: 12px; }
