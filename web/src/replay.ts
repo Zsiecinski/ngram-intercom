@@ -28,6 +28,7 @@ interface Report {
   noise: { intercom: number; real: number } | null;
   topup: { added: number; on: string; heldBefore: number } | null;
   dig: Record<string, { missing: string; detail: string; settledBy: string }>;
+  search?: Array<{ run: number; scores: Record<string, { label: string; ires: boolean }> }>;
   chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
@@ -329,17 +330,29 @@ export async function renderReplay(shell: Shell): Promise<void> {
     // 1b. chats that fail in every run without a fix: read these before any fix is tried
     if (base.length > 1) {
       const dig = data.dig ?? {};
-      const solvedIn = (id: string) => base.filter((r) => r.scores[id]?.label === 'resolved').length;
-      const closedIn = (id: string) => base.filter((r) => r.scores[id]?.ires).length;
+      const closer = (data.search ?? []).length > 1 ? data.search! : null;
+      if (closer) {
+        const count = (scores: Record<string, { label: string; ires: boolean }>, f: (s: { label: string; ires: boolean }) => boolean) => chats.filter((c) => scores[c.id] && f(scores[c.id]!)).length;
+        const row = (name: string, runs: Array<Record<string, { label: string; ires: boolean }>>) => [name, runs.map((r) => count(r, (s) => s.label === 'resolved')).join(' and '), runs.map((r) => count(r, (s) => s.ires)).join(' and ')];
+        out.append(section(`Closer test: the right articles now reach Hannah`, `The first test searched help articles by keyword only, so it often handed the stand-in Hannah the wrong articles, above all when the merchant did not write in English. The closer test writes short English search queries from the chat and ranks articles by meaning as well as keywords. It also uses a stricter stand-in merchant and the refreshed help center copy, so the gain is not from the search alone. Counts are out of ${chats.length} chats, one number per run. No fix is applied in any row.`,
+          h('div', { class: 'bt-narrow' }, table(['Test', 'Solved', 'Closed without a person'], [
+            row('Closer test', closer.map((r) => r.scores)),
+            row('First test', base.map((r) => r.scores)),
+            ...(actual ? [row('Real chats', [actual.scores])] : []),
+          ]))));
+      }
+      const nb: Array<{ scores: Record<string, { label: string; ires: boolean }> }> = closer ?? base;
+      const solvedIn = (id: string) => nb.filter((r) => r.scores[id]?.label === 'resolved').length;
+      const closedIn = (id: string) => nb.filter((r) => r.scores[id]?.ires).length;
       const never = chats.filter((c) => solvedIn(c.id) === 0).sort((a, b) => closedIn(a.id) - closedIn(b.id));
       const neverClosed = never.filter((c) => closedIn(c.id) === 0).length;
       const MISSING: Record<string, string> = { not_settled: 'Never settled in real life', store_data: 'Could not see the store', account_data: 'Could not see the account', wrong_article: 'Right article not shown', fact_not_in_articles: 'Fact is in no article', skill: 'Skill path', behaviour: 'Had what she needed', person_work: 'Needs a person' };
       const read = never.filter((c) => dig[c.id]).length;
-      if (never.length) out.append(section(`Never solved without a fix: ${never.length} of ${chats.length} chats`, `These chats were not solved in any of the ${base.length} runs of Hannah as she is today, and ${neverClosed} of them never closed either. A chat that fails every time points at something missing from the test or from her setup, not at wording, so these are read first. ${read ? `${read} have been read closely against the real chat.` : 'None has been read closely yet.'}`,
+      if (never.length) out.append(section(`Never solved without a fix: ${never.length} of ${chats.length} chats`, `These chats were not solved in any of the ${nb.length} runs of Hannah as she is today${closer ? ' on the closer test' : ''}, and ${neverClosed} of them never closed either. A chat that fails every time points at something missing from the test or from her setup, not at wording, so these are read first. ${read ? `${read} have been read closely against the real chat.` : 'None has been read closely yet.'}`,
         h('div', { class: 'bt-narrow' }, table(['Chat', 'Topic', 'Closed', 'Real chat', 'What was missing'], never.map((c) => [
           c.id,
           c.topic,
-          `${closedIn(c.id)} of ${base.length}`,
+          `${closedIn(c.id)} of ${nb.length}`,
           actual?.scores[c.id] ? (actual.scores[c.id]!.label === 'resolved' ? 'Solved' : 'Not solved') : '–',
           dig[c.id] ? h('span', {}, h('strong', {}, MISSING[dig[c.id]!.missing] ?? dig[c.id]!.missing), `. ${dig[c.id]!.detail}`) : 'Not read yet',
         ])))));

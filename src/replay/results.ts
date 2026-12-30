@@ -100,6 +100,8 @@ export interface Report {
   topup: { added: number; on: string; heldBefore: number } | null;
   /** A close read of chats that were never solved: what settled the real chat and what the replay lacked. Written by a model, no message text. */
   dig: Record<string, { missing: string; detail: string; settledBy: string }>;
+  /** No-fix runs on the closer test: sharper stand-in merchant and the article search by meaning. Fixable chats only. */
+  search: Array<{ run: number; scores: Record<string, Score> }>;
   /** The last run of several fixes in a row: what was tested, kept and dropped. */
   chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
@@ -358,6 +360,15 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
     const d = obj(row);
     if (str(d.id)) dig[str(d.id)] = { missing: str(d.missing), detail: str(d.detail).slice(0, 240), settledBy: str(d.settled_by) };
   }
+  const search: Report['search'] = [];
+  if (baseline) {
+    const root = join(harnessDir, 'results-v3', baseline);
+    for (const name of dirs(root, /^run\d+$/)) {
+      const { inside } = split(scoreFiles(join(root, name)));
+      if (Object.keys(inside).length >= MIN_CHATS) search.push({ run: Number(name.slice(3)), scores: inside });
+    }
+    search.sort((a, b) => a.run - b.run);
+  }
   const topup = Array.isArray(tu.ids) ? { added: tu.ids.length, on: str(tu.added).slice(0, 10), heldBefore: Number(tu.held_before) || 0 } : null;
   const ch = obj(readJson(join(results, 'chain.json')));
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
@@ -373,5 +384,5 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
         steps: ch.steps.map(obj).map((s) => ({ title: str(s.title) || str(s.proposal), lever: str(s.lever), closed: num(s.closed), solved: num(s.solved), n: num(s.n), kept: s.kept === true, skipped: s.skipped === true, reason: str(s.reason).slice(0, 300) })),
       }
     : null;
-  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise, topup, chain, dig };
+  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise, topup, chain, dig, search };
 }
