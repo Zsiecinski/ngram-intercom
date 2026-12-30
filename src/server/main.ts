@@ -11,6 +11,7 @@ import { insightsRoutes } from './insights-routes.js';
 import { meaningRoutes } from './meaning-routes.js';
 import { moversRoutes } from './movers-routes.js';
 import { reviewRoutes } from './review-routes.js';
+import { replayRoutes } from './replay-routes.js';
 
 async function main(): Promise<void> {
   // The server reads nothing from Intercom. With a token it can do one thing there: save an
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
   const ask = config.insightMode === 'redacted_text' && config.anthropicApiKey ? { fn: claudeAsk, model: loadClassifierConfig().model } : undefined;
   const app = buildApp(
     { createDraftArticle, ask, db, intercomAppId: config.intercomAppId, minDenominator: config.minDenominator, lists: wordListsByLanguage('config'), backgroundMaxShare: config.backgroundMaxShare, logLevel: config.logLevel },
-    [moversRoutes, reviewRoutes, insightsRoutes(), meaningRoutes(config.dataDir)],
+    [moversRoutes, reviewRoutes, insightsRoutes(), meaningRoutes(config.dataDir), replayRoutes({ harnessDir: config.backtestDir, dataDir: config.backtestDataDir, user: config.backtestUser })],
   );
   const close = async () => {
     await app.close();

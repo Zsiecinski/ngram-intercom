@@ -20,6 +20,10 @@ export interface Config {
   minDenominator: number;
   /** What may be sent to the Claude API: phrase strings only, or also capped redacted excerpts. */
   insightMode: 'phrases_only' | 'redacted_text';
+  /** Fin replay backtest: harness folder, the redacted pull it replays, and the one login that may see results. */
+  backtestDir: string;
+  backtestDataDir: string;
+  backtestUser: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -83,5 +87,8 @@ export function loadConfig(env: Env = process.env, opts: { requireSecrets?: bool
     backgroundMaxShare: num(env, 'BACKGROUND_MAX_SHARE', 0.05, 0.001, 1),
     minDenominator: num(env, 'MIN_DENOMINATOR', 20, 1, 100000),
     insightMode: insightMode(env),
+    backtestDir: env.BACKTEST_DIR?.trim() || './data/backtest/harness',
+    backtestDataDir: env.BACKTEST_DATA_DIR?.trim() || './data/backtest/data',
+    backtestUser: env.BACKTEST_USER?.trim() || '',
   };
 }

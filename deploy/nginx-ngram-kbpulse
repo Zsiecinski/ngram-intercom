@@ -23,6 +23,20 @@ server {
         return 200 "User-agent: *\nDisallow: /\n";
     }
 
+    # Fin replay backtest results: the zach login only. The app also checks X-Remote-User.
+    location ~ ^/(api/)?backtest {
+        if ($remote_user != "zach") { return 403; }
+        proxy_pass http://127.0.0.1:8791;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Remote-User $remote_user;
+        proxy_read_timeout 60s;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8791;
         proxy_http_version 1.1;
@@ -31,6 +45,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header Authorization "";
+        proxy_set_header X-Remote-User "";
         proxy_read_timeout 60s;
     }
 

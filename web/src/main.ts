@@ -2,6 +2,7 @@ import './styles.css';
 import { api, type Meta } from './api';
 import { renderChart } from './chart';
 import { renderHome } from './home';
+import { renderReplay } from './replay';
 import { renderReview } from './review';
 import { ago, clear, h, num } from './ui';
 
@@ -69,6 +70,14 @@ async function start(): Promise<void> {
       document.title = 'Review | ngram';
       clear(main);
       void renderReview(shell);
+      return;
+    }
+    if (location.pathname.startsWith('/backtest')) {
+      navHome.className = '';
+      navChart.className = '';
+      document.title = 'Backtest | ngram';
+      clear(main);
+      void renderReplay(shell);
       return;
     }
     navHome.className = isChart ? '' : 'on';
