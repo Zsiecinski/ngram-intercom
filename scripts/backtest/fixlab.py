@@ -108,6 +108,54 @@ def review(replay, rows, live, prefix):
     return out
 
 
+def ground(replay, prop):
+    """Rewrite a proposal's articles so every step comes from an existing help article or a real agent's fix. Unsupported steps are dropped and listed."""
+    if not prop.get("articles"):
+        return prop
+    from retrieve import Index
+    index = Index(os.path.join(replay.DATA, "articles.jsonl"))
+    found = {}
+    for a in prop["articles"]:
+        for d in index.search(a["title"] + " " + a["text"][:800], k=6):
+            found[d["title"]] = d
+    keys = []
+    for cid, c in sorted(replay.load_chats().items()):
+        if c.get("set") == "A" and c.get("answer_key"):
+            keys.append({"chat": cid, "what_settled_it": c["answer_key"][:900]})
+    system = (
+        "You check draft help articles for a Shopify size chart app against the only two sources allowed: the existing help articles given below, "
+        "and notes on what real support agents did to settle real chats. Rewrite each draft so that every step, menu name, button, setting and fact is stated in one of those sources. "
+        "After each step or fact put its source in square brackets, as [source: exact article title] or [source: agent fix in chat <id>]. "
+        "If a step or fact in the draft is not supported by any source, leave it out of the article and list it under GAPS in a few plain words. Never guess and never fill a gap from general knowledge. "
+        "Write no merchant names or shop names. Never use em dashes. Reply in exactly this layout and nothing else, with one ARTICLE block per draft:\n"
+        "=== ARTICLE exact draft title ===\nthe rewritten article\n=== GAPS ===\n- one line per thing left out, or the single word none\n=== END ==="
+    )
+    user = "\n\n".join([
+        "DRAFTS:\n" + "\n\n".join(f"### {a['title']}\n{a['text']}" for a in prop["articles"]),
+        "EXISTING HELP ARTICLES:\n" + "\n\n".join(f"### {d['title']}\n{d['text'][:3500]}" for d in found.values()),
+        "WHAT REAL AGENTS DID:\n" + json.dumps(keys, ensure_ascii=False, indent=1),
+    ])
+    text = ask(replay, system, user)
+    body, _, tail = text.partition("=== GAPS ===")
+    gaps = [clean(l.lstrip("-* ").strip())[:200] for l in tail.split("=== END ===")[0].splitlines() if l.strip() and l.strip().lower().strip("-* .") != "none"]
+    got = {}
+    cut = re.split(r"^=== ARTICLE (.+?) ===[ \t]*$", body, flags=re.M)
+    for title, art in zip(cut[1::2], cut[2::2]):
+        got[title.strip().lower()] = clean(art)
+    kept = []
+    for a in prop["articles"]:
+        cited = got.get(a["title"].strip().lower(), "")
+        plain = re.sub(r"[ \t]*\[source:[^\]]*\]", "", cited).strip()
+        if len(plain) >= 200 and "[source:" in cited:
+            kept.append({**a, "text": plain, "cited": cited})
+        else:
+            gaps.append(f"The article \"{a['title']}\" was dropped: too little of it was supported.")
+    prop = {**prop, "articles": kept, "gaps": gaps, "grounded": True}
+    if not kept and not prop.get("replace"):
+        prop.update(testable=False, needs="Nothing in the help articles or in what agents did supports these steps, so someone who knows the app has to write them first.")
+    return prop
+
+
 def suggest(base, dry=False):
     import build_setup, replay
 
@@ -170,7 +218,7 @@ def suggest(base, dry=False):
         "the replayed chats that went badly with a reviewer's note on each, and a log of every fix already tested: which chats it newly closed and which it lost. "
         "Find the biggest opportunities. Think widely first: write TEN candidate fixes, each aimed at a different cause or a clearly different approach. The best five will be kept, ranked by likely impact. "
         "A fix may be any of these, and may have up to three parts, because changing too much at once makes the result impossible to read: "
-        "a full rewrite of a guidance item into a clearer step by step procedure; a new help article or a full rewrite of an existing one, when the content Hannah was shown lacked what she needed; "
+        "a full rewrite of a guidance item into a clearer step by step procedure; a new help article or a full rewrite of an existing one, when the content Hannah was shown lacked what she needed (an article may only state steps and facts found in the existing help articles or in what real agents did in the chats; if you do not have the steps, do not make them up: say in the summary what is missing); "
         "a mix of guidance and articles; or a combo that merges tested fixes that newly closed different chats, so their gains may add up (propose a combo only when the log supports it). "
         "You may also propose a change that is not guidance or an article, such as a data lookup, if it is truly the bigger opportunity: mark it kind other and say what it would need. It cannot be tested yet. "
         "Rules: fix causes, not single chats; never switch anything off or remove a duty; no one line patches; do not repeat or lightly reword a fix already tested; "
@@ -265,6 +313,8 @@ def suggest(base, dry=False):
     considered = len(good)
     good.sort(key=lambda g: -g["likely"])
     good = good[:5]
+    set_state(phase="checking articles")
+    good = [ground(replay, g) for g in good]
     stamp = now()
     for rank, g in enumerate(good, 1):
         json.dump({**g, "rank": rank, "of": len(good), "considered": considered, "proposed_at": stamp}, open(os.path.join("proposals", g["name"] + ".json"), "w"), ensure_ascii=False, indent=1)
@@ -335,7 +385,7 @@ def run(name, base):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["suggest", "run", "groups"])
+    ap.add_argument("cmd", choices=["suggest", "run", "groups", "ground"])
     ap.add_argument("--base")
     ap.add_argument("--name")
     ap.add_argument("--dry", action="store_true")
@@ -344,6 +394,15 @@ if __name__ == "__main__":
         if a.cmd == "groups":
             groups()
             print(json.dumps(__import__("collections").Counter(v["group"] + (":" + v["needs"] if v["needs"] else "") for v in json.load(open("results/groups.json")).values())))
+            sys.exit(0)
+        if a.cmd == "ground":  # recheck the articles of the proposals already waiting
+            import replay
+            for path in sorted(glob.glob(os.path.join("proposals", "*.json"))):
+                prop = json.load(open(path))
+                if prop.get("articles") and not prop.get("grounded"):
+                    prop = ground(replay, prop)
+                    json.dump(prop, open(path, "w"), ensure_ascii=False, indent=1)
+                    print(os.path.basename(path), "articles kept", len(prop["articles"]), "left out", len(prop["gaps"]), "testable", prop.get("testable"))
             sys.exit(0)
         result = suggest(a.base, a.dry) if a.cmd == "suggest" else run(a.name, a.base)
         set_state(status="done", finished=now(), **result)

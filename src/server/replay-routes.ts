@@ -151,8 +151,8 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
         const find = (key: string) => (Array.isArray(guidance) ? guidance.find((g) => `guidance:${g.i}` === key) : undefined);
         const old = find(target);
         const changes = entries.map(([key, text]) => ({ kind: 'guidance', title: String(find(key)?.title ?? key), oldText: String(find(key)?.text ?? ''), newText: String(text) }));
-        for (const a of Array.isArray(p.articles) ? (p.articles as Array<Record<string, unknown>>) : []) changes.push({ kind: a.replaces ? 'article' : 'new article', title: String(a.title ?? ''), oldText: String(a.before ?? ''), newText: String(a.text ?? '') });
-        const extra = { testable: p.testable !== false, needs: String(p.needs ?? ''), considered: Number(p.considered ?? 0) };
+        for (const a of Array.isArray(p.articles) ? (p.articles as Array<Record<string, unknown>>) : []) changes.push({ kind: a.replaces ? 'article' : 'new article', title: String(a.title ?? ''), oldText: String(a.before ?? ''), newText: String(a.cited ?? a.text ?? '') });
+        const extra = { gaps: Array.isArray(p.gaps) ? p.gaps.map(String).slice(0, 12) : [], grounded: p.grounded === true, testable: p.testable !== false, needs: String(p.needs ?? ''), considered: Number(p.considered ?? 0) };
         const combines = Array.isArray(p.combines) ? p.combines.map(String) : [];
         return [{ ...extra, changes, combines, name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0), rank: Number(p.rank ?? 0), of: Number(p.of ?? 0), likely: Number(p.likely ?? 0) }];
       }).sort((x, y) => y.proposedAt.localeCompare(x.proposedAt) || x.rank - y.rank);

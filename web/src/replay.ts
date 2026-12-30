@@ -154,7 +154,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
   main.classList.add('bt-page');
 
   // Fix lab: propose the next fix and run it, each only on a button press.
-  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number; changes: Array<{ kind: string; title: string; oldText: string; newText: string }>; combines: string[]; testable: boolean; needs: string; considered: number }
+  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number; changes: Array<{ kind: string; title: string; oldText: string; newText: string }>; combines: string[]; testable: boolean; needs: string; considered: number; gaps: string[]; grounded: boolean }
   interface Review { at: string; chatsRead: number; gaps: number; guidance: Array<{ title: string; applied: number; wrong: number; wrongBad: number; causes: string[] }> }
   interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
   interface Lab { job: Job | null; proposals: Proposal[]; review: Review | null; cost: { suggest: number; run: number } }
@@ -216,6 +216,8 @@ export async function renderReplay(shell: Shell): Promise<void> {
         p.combines.length ? h('p', { class: 'bt-p' }, h('span', { class: 'tag feature' }, 'Combo'), ` Merges fixes already tested: ${p.combines.map((c) => c.replace(/[-_]/g, ' ')).join(' + ')}.`) : null,
         ...p.changes.map((ch) => h('details', { class: 'bt-details' }, h('summary', {}, `${ch.kind === 'guidance' ? 'It rewrites a piece of guidance' : ch.kind === 'article' ? 'It rewrites a help article' : 'It adds a help article'}: "${ch.title}". See old and new`),
           h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, ch.oldText || '(nothing yet)')), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, ch.newText))))),
+        p.grounded ? h('p', { class: 'muted small bt-note' }, 'Its help articles were checked: every step is taken from an existing help article or from what a real agent did, with the source in brackets. The test uses the same text without the brackets.') : null,
+        p.gaps.length ? h('details', { class: 'bt-details' }, h('summary', {}, `Left out, because nothing supports it (${p.gaps.length})`), h('ul', { class: 'bt-plain' }, ...p.gaps.map((g) => h('li', {}, g)))) : null,
         h('div', { class: 'bar' }, p.testable ? run : '', drop),
         h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays all the practice chats once with this fix, then adds the result to this page as a new fix.`),
       ));
