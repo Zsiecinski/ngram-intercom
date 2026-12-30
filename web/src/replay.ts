@@ -125,6 +125,19 @@ export async function renderReplay(shell: Shell): Promise<void> {
       if (k < lo - wobble) return `Result: the fix looks like it made things worse. ${span} The fix fell below that by more than the wobble.`;
       return `Result: no real change. ${span} The fix landed inside that wobble, so it did not clearly help or hurt.`;
     };
+    // Quality flag: did the share of chats that were actually solved clearly move? Same chance test as the flips.
+    const quality = (): HTMLElement | null => {
+      if (!isFix || !base.length) return null;
+      const tests = data.comparisons.filter((c) => c.b === run.key && c.kind === 'lever').map((c) => c.real);
+      const dropped = tests.length > 0 && tests.every((f) => f.down.length > f.up.length) && tests.some((f) => f.p < 0.05);
+      const rose = tests.length > 0 && tests.every((f) => f.up.length > f.down.length) && tests.some((f) => f.p < 0.05);
+      const [name, cls, text] = dropped
+        ? ['Quality dropped', 'issue', 'Fewer chats were actually solved with the fix, by more than luck would explain.']
+        : rose
+          ? ['Quality improved', 'how_to', 'More chats were actually solved with the fix, by more than luck would explain.']
+          : ['Quality held', 'how_to', 'The number of chats Hannah actually solved did not clearly go up or down with the fix.'];
+      return h('p', { class: 'bt-lead bt-quality' }, h('span', { class: `tag ${cls}` }, name), ' ', text);
+    };
     const fixInfo = data.versions.find((v) => v.version === run.version);
     const tried = isFix
       ? h('p', { class: 'bt-lead' }, h('strong', {}, 'What we tried: '), fixInfo?.summary ?? 'One change to her setup. See "What each fix changed" below.')
@@ -133,7 +146,6 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const secondOf = (rate: (s: Summary) => Rate) => (isFix ? avg(base, rate) : of(baseOthers[0] ?? null, rate));
     const results = table(['', isFix ? 'With the fix' : 'This run', second, 'Real chats'], [
       ['Closed without a person', h('strong', {}, of(run, (s) => s.intercom)), secondOf((s) => s.intercom), of(actual, (s) => s.intercom)],
-      ['Actually solved', h('strong', {}, of(run, (s) => s.real)), secondOf((s) => s.real), of(actual, (s) => s.real)],
     ]);
     results.classList.add('bt-results');
     const range = (r: Run, rate: (s: Summary) => Rate) => `${rate(r.summary).k} of ${r.summary.n}, ${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
@@ -144,9 +156,10 @@ export async function renderReplay(shell: Shell): Promise<void> {
       tried,
       results,
       h('p', { class: 'bt-lead bt-verdict' }, verdict()),
+      quality(),
       h('ul', { class: 'bt-plain' },
         h('li', {}, h('strong', {}, 'Closed without a person: '), 'the chat ended with no handoff to the team. This is how Intercom counts a chat as resolved, even if the merchant just left.'),
-        h('li', {}, h('strong', {}, 'Actually solved: '), 'a stricter check. A reviewer model read the whole chat and judged that the merchant got a correct, complete answer.'),
+        h('li', {}, h('strong', {}, 'Quality: '), 'a stricter check. A reviewer model read every chat and judged whether the merchant got a correct, complete answer. The counts are under Details.'),
         h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom in December, with the real Hannah and the real merchant.'),
         h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.')),
       details));
@@ -265,6 +278,46 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const baseWord = isFix ? 'without it' : 'in the real chats';
     const other = (f: (r: Run) => number) => (isFix ? mean(f) : actual ? f(actual) : 0);
     const subject = isFix ? 'With the fix' : 'With Hannah as she is today';
+
+    // Real chats only: asking for a person over time, by how early they asked and by topic
+    if (actual) {
+      const real = data.chats.filter((c) => c.id in actual.scores);
+      const rWeeks = [...new Set(real.map((c) => c.week))].sort();
+      const inWeek = (w: string) => real.filter((c) => c.week === w);
+      const turnOf = (id: string) => actual.scores[id]!.ask;
+      const bands: Array<[string, (t: number) => boolean, string]> = [['Asked in message 1', (t) => t === 1, '#a8421d'], ['In message 2 or 3', (t) => t === 2 || t === 3, '#c98a2b'], ['In message 4 or later', (t) => t >= 4, '#d9c9a3']];
+      const share = (w: string, test: (t: number) => boolean) => {
+        const cs = inWeek(w);
+        return cs.length ? Math.round((cs.filter((c) => { const t = turnOf(c.id); return t !== null && test(t); }).length / cs.length) * 100) : 0;
+      };
+      const asked = real.filter((c) => turnOf(c.id) !== null);
+      const trendEl = h('div', { class: 'bt-chart' });
+      const byTopic = [...new Set(real.map((c) => c.topic))].map((t) => {
+        const cs = real.filter((c) => c.topic === t);
+        const as = cs.map((c) => turnOf(c.id)).filter((x): x is number => x !== null).sort((x, y) => x - y);
+        return { t, n: cs.length, asked: as.length, first: as.filter((x) => x === 1).length, mid: as.length ? as[Math.floor((as.length - 1) / 2)]! : null };
+      }).sort((x, y) => y.asked - x.asked || y.n - x.n);
+      const top = byTopic[0];
+      const topicAsks = table(['Topic', 'Chats', 'Asked', 'In message 1', 'Usual message'], byTopic.map((r) => [words(r.t), String(r.n), `${r.asked} (${pct(r.asked / r.n, 0)})`, String(r.first), r.mid === null ? '–' : String(r.mid)]));
+      topicAsks.classList.add('bt-narrow');
+      out.append(section('Asking for a person, over time (real chats)', 'From the real December chats, not the replay. Each bar is one week: the share of chats where the merchant asked for a human, split by how early they asked.',
+        lead(`In the real chats, ${asked.length} of ${real.length} merchants asked for a person, and ${asked.filter((c) => turnOf(c.id) === 1).length} of them asked in their very first message.${top && top.asked ? ` The topic with the most asks was ${words(top.t)} (${top.asked} of ${top.n} chats).` : ''}`),
+        trendEl,
+        topicAsks,
+        h('div', { class: 'muted small' }, `This covers ${real.length} chats over ${rWeeks.length} weeks, so single weeks and small topics swing a lot. It grows only when more real chats are pulled and reviewed.`),
+      ));
+      const trend = echarts.init(trendEl);
+      charts.push(trend);
+      trend.setOption({
+        animation: false,
+        grid: { left: 40, right: 16, top: 52, bottom: 28 },
+        tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `${String(v)}% of chats` },
+        legend: { top: 0 },
+        xAxis: { type: 'category', data: rWeeks.map((w) => `${shortDate(w)} (${inWeek(w).length})`) },
+        yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+        series: bands.map(([name, test, color]) => ({ name, type: 'bar', stack: 'asks', color, data: rWeeks.map((w) => share(w, test)) })),
+      });
+    }
 
     // 5. asking for a person
     const topics = Object.keys(run.summary.topics).sort((x, y) => run.summary.topics[y]!.n - run.summary.topics[x]!.n);
