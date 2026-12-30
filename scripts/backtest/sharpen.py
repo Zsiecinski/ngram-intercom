@@ -11,7 +11,8 @@ import json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 # results-v2: sharper stand-in merchant, old keyword article search. results-v3: the same with the closer article search (retrieve2.py).
 SEARCH = os.environ.get("ARTICLE_SEARCH", "")
-OUT = os.environ.get("SHARP_OUT") or ("results-v3" if SEARCH == "hybrid" else "results-v2")
+RERANK = bool(os.environ.get("ARTICLE_RANK"))   # a ranking mode of retrieve2.py other than the first one; its runs get their own folder
+OUT = os.environ.get("SHARP_OUT") or (("results-v4" if RERANK else "results-v3") if SEARCH == "hybrid" else "results-v2")
 FACTS_PROMPT = (
     "You read one real support chat for a Shopify size chart app (merchant, the AI agent Hannah, sometimes a teammate). "
     "Write SITUATION FACTS: short lines stating what was true of the merchant's own store and setup during this chat, that the merchant knew or would have seen if asked to look. "

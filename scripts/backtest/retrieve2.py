@@ -44,13 +44,51 @@ QUERY_SYSTEM = (
 )
 
 
+RERANK_SYSTEM = (
+    "You rank help articles of the Kiwi Size Chart & Recommender Shopify app for a support conversation. The merchant may write in any language and may not use the app's terms; "
+    "the articles are in English. Read the conversation, work out what the merchant needs NOW, then pick the articles most likely to hold the answer, best first. "
+    "Prefer the article whose main subject is the thing the merchant asks about over articles that only touch it. Pick at most 7 and leave out ones that would not help. "
+    'Reply with JSON on one line only: {"order": [3, 11, ...]} using the numbers in the list.'
+)
+POOL = 25   # how many fused candidates the second pass reads
+
+
+class Queries(list):
+    """The search queries, plus how to rank with them. mode comes from ARTICLE_RANK:
+    "" = one fused list (the results-v3 search); "each" = every query also gets its own best articles shown;
+    "rerank" = a model orders the best candidates; "rerank+each" = both, and the model cannot drop the first pass's
+    best article or any query's best article."""
+    mode = ""
+    ctx = None
+
+
 def queries(call, model, convo_text):
     """Up to three English search queries for the conversation so far. An empty list if the model call fails."""
+    out = Queries()
+    out.mode = os.environ.get("ARTICLE_RANK", "")
+    out.ctx = (call, model, convo_text)
     try:
         got = call(model, QUERY_SYSTEM, "CONVERSATION SO FAR\n\n" + convo_text[-5000:])
-        return [str(q)[:200] for q in (got.get("queries") or []) if str(q).strip()][:3]
+        out.extend([str(q)[:200] for q in (got.get("queries") or []) if str(q).strip()][:3])
     except Exception:
-        return []
+        pass
+    return out
+
+
+def rerank(ctx, docs):
+    """Second pass, the way Fin's search works: a model reads the conversation and the candidate articles and orders them.
+    Returns positions into docs, best first. The fused order is kept for anything it does not name, and if the call fails."""
+    call, model, convo_text = ctx
+    listing = "\n".join(f"{n + 1}. {d['title']} :: {' '.join(d['text'][:260].split())}" for n, d in enumerate(docs))
+    try:
+        got = call(model, RERANK_SYSTEM, "CONVERSATION SO FAR\n\n" + convo_text[-4000:] + "\n\nARTICLES\n" + listing)
+        picked = []
+        for n in got.get("order") or []:
+            n = int(n) - 1
+            if 0 <= n < len(docs) and n not in picked: picked.append(n)
+    except Exception:
+        picked = []
+    return picked + [n for n in range(len(docs)) if n not in picked]
 
 
 def chunks(d):
@@ -98,8 +136,38 @@ class HybridIndex(Index):
         score = {}
         for r in ranks:
             for pos, i in enumerate(r): score[i] = score.get(i, 0) + 1 / (K_FUSE + pos + 1)
+        order = sorted(score, key=score.get, reverse=True)
+        mode = getattr(queries, "mode", "") if qs else ""   # without queries the merchant has not said what they need
+        per = []   # each query's own ranking (its meaning list and its keyword list fused)
+        for j in range(len(qs)):
+            sc = {}
+            for r in (ranks[j], ranks[len(vecs) + j]):
+                for pos, i in enumerate(r): sc[i] = sc.get(i, 0) + 1 / (K_FUSE + pos + 1)
+            per.append(sorted(sc, key=sc.get, reverse=True))
+        first = order[:1]   # the first pass's best article
+        if "rerank" in mode:   # second pass: a model reads the chat and the best candidates
+            pool = order[:POOL]
+            for p in per:   # a query's best articles are always among the candidates
+                pool += [i for i in p[:3] if i not in pool]
+            order = [pool[n] for n in rerank(queries.ctx, [self.docs[i] for i in pool])] + [i for i in order if i not in pool]
+        if "each" in mode:
+            if "rerank" in mode:   # keep the model's order, but the first pass's best and each query's best are never left out of the k shown
+                keep = first + [p[0] for p in per if p and p[0] not in first]
+                top = order[:k]
+                for i in keep:
+                    if i not in top:
+                        drop = next((x for x in reversed(top) if x not in keep), None)
+                        if drop is not None: top[top.index(drop)] = i
+                order = top + [i for i in order if i not in top]
+            else:   # take turns: the fused list, then each query's own list, until k are picked
+                lists, out, pos = [order] + per, [], 0
+                while len(out) < k and pos < 40:
+                    for l in lists:
+                        if pos < len(l) and l[pos] not in out: out.append(l[pos])
+                    pos += 1
+                order = out + [i for i in order if i not in out]
         res = []
-        for i in sorted(score, key=score.get, reverse=True)[:k]:
+        for i in order[:k]:
             d = dict(self.docs[i]); d["edited_after_chat"] = bool(before and d.get("updated_at", 0) > before); res.append(d)
         return res
 
@@ -163,6 +231,40 @@ def check():
     json.dump(rows, open(os.path.join("results", "search_check.json"), "w"), ensure_ascii=False, indent=1)
 
 
+def rankcheck():
+    """Every ranking mode on the merchant's words only (check() also feeds Hannah's real replies to the query
+    writer, and those can name the answer). Same queries for every mode, so only the ranking differs.
+    Rank of the answer article among the 7 shown, at each merchant message. No replay."""
+    import replay, concurrent.futures as cf
+    MODES = ["", "each", "rerank", "rerank+each"]
+    chats = replay.load_chats()
+    idx = HybridIndex(os.path.join(replay.DATA, "articles.jsonl"))
+    titles = {d["title"] for d in idx.docs}
+    dig = [d for d in json.load(open(os.path.join("results", "dig.json"))) if d.get("article_with_answer") in titles]
+
+    def one(d):
+        turns = chats[d["id"]]["turns"]; want = d["article_with_answer"]
+        said_all = [t["text"] for t in turns if t["role"] == "merchant"][:8]
+        got = {m: [] for m in MODES}
+        for n in range(1, len(said_all) + 1):
+            said = said_all[:n]
+            qs = queries(replay.call, replay.M_MERCHANT, "\n\n".join("MERCHANT: " + s[:900] for s in said))
+            for m in MODES:
+                qs.mode = m
+                ts = [a["title"] for a in idx.search_convo(said, k=7, queries=qs)]
+                got[m].append(ts.index(want) + 1 if want in ts else None)
+        return {"id": d["id"], "language": chats[d["id"]].get("language"), "article": want[:60], **{m or "fused": v for m, v in got.items()}}
+    with cf.ThreadPoolExecutor(4) as ex:
+        rows = list(ex.map(one, dig))
+    for row in rows: print(json.dumps(row, ensure_ascii=False), flush=True)
+    for m in MODES:
+        m = m or "fused"
+        print(m, "| shown at some point:", sum(any(r[m]) for r in rows), "of", len(rows), "| shown at the first message:", sum(bool(r[m][0]) for r in rows),
+              "| messages where it was shown:", sum(bool(x) for r in rows for x in r[m]), "of", sum(len(r[m]) for r in rows),
+              "| chats shown at fewer messages than fused:", sum(sum(map(bool, r[m])) < sum(map(bool, r["fused"])) for r in rows))
+    json.dump(rows, open(os.path.join("results", "rank_check.json"), "w"), ensure_ascii=False, indent=1)
+
+
 if __name__ == "__main__":
     sys.path.insert(0, os.getcwd())
-    patch() if sys.argv[1] == "patch" else check()
+    {"patch": patch, "rankcheck": rankcheck}.get(sys.argv[1], check)()
