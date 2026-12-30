@@ -352,6 +352,9 @@ table.bt th { color: var(--muted); font-weight: 600; border-top: 0; white-space:
 .bt-results table.bt td { padding: 8px 12px 8px 0; }
 .bt-results table.bt th { white-space: normal; vertical-align: bottom; }
 .bt-verdict { font-weight: 650; }
+.bt-flip { border-top: 1px solid #ece6da; padding: 8px 0; }
+.bt-flip .tag { margin-left: 0; }
+.bt-flip-ba { margin: 3px 0; font-size: 13px; }
 .bt-worse { color: var(--up); font-weight: 600; }
 .tile.bt-pick { border-color: var(--accent); }
 .bt-change { margin-bottom: 12px; }

@@ -210,21 +210,27 @@ export async function renderReplay(shell: Shell): Promise<void> {
     for (const c of cmps) {
       const a = data.runs.find((r) => r.key === c.a)!;
       const b = data.runs.find((r) => r.key === c.b)!;
-      const rows = (ids: string[], dir: string) => ids.map((id) => [dir, link(id), label(a.scores[id]?.label), label(b.scores[id]?.label), endNote(b.scores[id]) + (b.scores[id]?.reason ?? '')]);
-      const chance = (f: Flip) => (f.up.length + f.down.length === 0 ? 'no chat changed' : f.p < 0.05 ? `unlikely to be chance (p = ${f.p.toFixed(3)})` : `could easily be chance (p = ${f.p.toFixed(2)})`);
+      const n = (count: number) => `${count} ${count === 1 ? 'chat' : 'chats'}`;
+      const luck = (f: Flip) => (f.p < 0.05 ? 'That is more than luck would explain.' : 'That is too small a difference to tell from luck.');
+      const { up, down } = c.intercom;
+      const lines: string[] = [];
+      if (c.kind === 'noise') lines.push(up.length + down.length ? `Nothing was changed between these two runs. Even so, ${n(up.length)} got closed only the second time and ${n(down.length)} only the first time. That is the normal wobble of the test.` : 'Nothing was changed between these two runs, and every chat came out the same.');
+      else if (up.length + down.length === 0) lines.push('With the fix, every chat came out the same as before.');
+      else lines.push(`With the fix, ${n(up.length)} got closed without a person that ${up.length === 1 ? 'was' : 'were'} not before, and ${n(down.length)} that ${down.length === 1 ? 'was' : 'were'} closed before ${down.length === 1 ? 'was' : 'were'} not this time. ${luck(c.intercom)}`);
+      if (c.real.up.length + c.real.down.length) lines.push(`Looking only at chats that were actually solved: ${c.real.up.length} more, ${c.real.down.length} fewer. ${luck(c.real)}`);
+      if (c.harm.down.length) lines.push(`${n(c.harm.down.length)} got a harmful answer that did not before.`);
+      const card = (id: string, gained: boolean) => h('div', { class: 'bt-flip' },
+        h('div', {}, h('span', { class: `tag ${gained ? 'how_to' : 'issue'}` }, gained ? 'Now closed' : 'No longer closed'), ' ', link(id)),
+        h('div', { class: 'bt-flip-ba' }, `Before: ${label(a.scores[id]?.label) || 'unknown'}. After: ${label(b.scores[id]?.label) || 'unknown'}.`),
+        h('div', { class: 'muted small' }, endNote(b.scores[id]) + (b.scores[id]?.reason ?? '')));
       flipBox.append(
-        h('h3', { class: 'bt-h3' }, `From "${runName(a)}" to "${runName(b)}"`, c.kind === 'noise' ? h('span', { class: 'tag' }, 'same setup both times, so this is just wobble') : null),
-        h('div', { class: 'bt-facts' },
-          h('span', {}, `Closed without a person: ${c.intercom.up.length} gained, ${c.intercom.down.length} lost, ${chance(c.intercom)}`),
-          h('span', {}, `Actually solved: ${c.real.up.length} gained, ${c.real.down.length} lost, ${chance(c.real)}`),
-          h('span', {}, `Harmful answers: ${c.harm.down.length} new, ${c.harm.up.length} removed`),
-          h('span', {}, `${c.intercom.n} chats in both`)),
-        c.intercom.up.length + c.intercom.down.length
-          ? table(['Closed without a person', 'Chat', 'Before', 'After', "Reviewer's note on the second run"], [...rows(c.intercom.up, 'Gained'), ...rows(c.intercom.down, 'Lost')])
-          : h('div', { class: 'muted small' }, 'No chat changed.'),
+        h('h3', { class: 'bt-h3' }, c.kind === 'noise' ? `"${runName(a)}" against "${runName(b)}"` : `"${runName(b)}" against "${runName(a)}"`),
+        ...lines.map((t) => h('p', { class: 'bt-p' }, t)),
+        ...up.map((id) => card(id, true)),
+        ...down.map((id) => card(id, false)),
       );
     }
-    out.append(section('Chats that changed', `Chats that were closed without a person in one run but not the other. Fixes tried so far: ${data.fixesTried}. The more fixes we try, the more likely one looks good by luck. The reviewer's notes are written by a model.`, flipBox));
+    out.append(section('Chats that changed', `Chats that came out differently between two runs, with the reviewer model's note on each. Fixes tried so far: ${data.fixesTried}.`, flipBox));
 
     // 5. outcome mix
     const ends = (r: Run, end: string) => Object.values(r.scores).filter((s) => s.end === end).length;
