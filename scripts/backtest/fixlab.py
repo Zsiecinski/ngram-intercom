@@ -87,12 +87,13 @@ def suggest(base, dry=False):
         "do not repeat or lightly reword a fix already tried; Hannah cannot look up billing or charges; "
         "a merchant who asks for a person must still be passed on; write no merchant names, shop names or quotes from chats; "
         "never use em dashes. For each fix, count honestly how many of the chats below it would likely have turned around; do not inflate it, and a chat may count for more than one fix. "
-        'Reply with one JSON object only: {"fixes": [five objects]}, each with these keys: '
-        '"name" (2 to 4 lowercase words joined by hyphens), "title" (2 to 4 plain words), '
-        '"summary" (2 to 3 short sentences in plain English for a non technical reader: what Hannah will now do differently), '
-        '"why" (one or two short plain sentences: what went wrong in the chats), '
-        '"likely_chats" (a whole number: how many of the chats below it would likely have turned around), '
-        '"target" (the key of the guidance item to rewrite, such as guidance:13), "new_text" (the complete new text of that item).'
+        "Do not reply in JSON. Write each fix as a block in exactly this layout, with nothing before the first block or after the last:\n"
+        "=== FIX ===\nname: 2 to 4 lowercase words joined by hyphens\ntitle: 2 to 4 plain words\n"
+        "likely_chats: a whole number, how many of the chats below it would likely have turned around\n"
+        "target: the key of the guidance item to rewrite, such as guidance:13\n"
+        "summary: 2 to 3 short sentences on one line, in plain English for a non technical reader, on what Hannah will now do differently\n"
+        "why: one or two short plain sentences on one line, on what went wrong in the chats\n"
+        "--- NEW TEXT ---\nthe complete new text of that guidance item, on as many lines as it needs\n=== END ==="
     )
     user = "\n\n".join([
         "GUIDANCE ITEMS YOU MAY REWRITE (key: title):\n" + "\n".join(f"guidance:{g['i']}: {g['title']}" for g in live),
@@ -105,7 +106,24 @@ def suggest(base, dry=False):
     if dry:  # sizes only, no model call, no chat text
         print(json.dumps({"cases": len(cases), "prompt_chars": len(system) + len(user), "items": len(live), "tried": [t["name"] for t in tried], "base_closed": base_closed}))
         sys.exit(0)
-    out = replay.call("sonnet", system, user)
+    args = [replay.CMD, "-p", "--model", "sonnet", "--output-format", "json", "--max-turns", "1", "--system-prompt", system,
+            "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--safe-mode", "--no-session-persistence"]
+    r = subprocess.run(args, input=user, capture_output=True, text=True, timeout=900)
+    if r.returncode:
+        raise RuntimeError("the model call failed")
+    d = json.loads(r.stdout)
+    replay._usage(d, "sonnet")
+    fixes = []
+    for block in str(d.get("result", "")).split("=== FIX ===")[1:]:
+        block = block.split("=== END ===")[0]
+        head, _, text = block.partition("--- NEW TEXT ---")
+        fx = {"new_text": text.strip()}
+        for line in head.strip().splitlines():
+            k, sep, v = line.partition(":")
+            if sep and k.strip() in ("name", "title", "likely_chats", "target", "summary", "why"):
+                fx[k.strip()] = v.strip()
+        fixes.append(fx)
+    out = {"fixes": fixes}
 
     keys = {f"guidance:{g['i']}": g for g in live}
     clean = lambda v: str(v or "").replace("\u2014", ", ").strip()
@@ -121,7 +139,7 @@ def suggest(base, dry=False):
             name, n = f"{base_name}-{n}", n + 1
         taken.add(name)
         try:
-            likely = max(0, min(len(cases), int(fx.get("likely_chats", 0))))
+            likely = max(0, min(len(cases), int(re.sub(r"[^0-9]", "", str(fx.get("likely_chats", 0))) or 0)))
         except (TypeError, ValueError):
             likely = 0
         good.append({"name": name, "title": clean(fx.get("title")) or name.replace("-", " "), "summary": clean(fx.get("summary")), "why": clean(fx.get("why")),
