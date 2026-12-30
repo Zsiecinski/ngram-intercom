@@ -343,6 +343,11 @@ table.bt th { color: var(--muted); font-weight: 600; border-top: 0; white-space:
 .bt-h3:first-child { margin-top: 0; }
 .bt-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; margin-bottom: 8px; }
 .bt-p { margin: 0 0 8px; }
+.bt-lead { margin: 0 0 10px; font-size: 15px; line-height: 1.5; }
+.bt-plain { margin: 4px 0 12px; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.bt-plain strong { color: var(--ink); }
+.bt-details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-bottom: 8px; }
+.bt-body .tile-label { min-height: 0; }
 .bt-worse { color: var(--up); font-weight: 600; }
 .tile.bt-pick { border-color: var(--accent); }
 .bt-change { margin-bottom: 12px; }
