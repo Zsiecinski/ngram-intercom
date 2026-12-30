@@ -98,6 +98,8 @@ export interface Report {
   noise: { intercom: number; real: number } | null;
   /** Chats moved from the held-back set into the practice set, if any. */
   topup: { added: number; on: string; heldBefore: number } | null;
+  /** A close read of chats that were never solved: what settled the real chat and what the replay lacked. Written by a model, no message text. */
+  dig: Record<string, { missing: string; detail: string; settledBy: string }>;
   /** The last run of several fixes in a row: what was tested, kept and dropped. */
   chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
@@ -350,6 +352,12 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   const used = new Set(runs.flatMap((r) => [...Object.keys(r.scores), ...Object.keys(r.outside)]));
   const mine = chats.filter((c) => used.has(c.id));
   const tu = obj(readJson(join(results, 'topup.json')));
+  const digRows = readJson(join(results, 'dig.json'));
+  const dig: Report['dig'] = {};
+  for (const row of Array.isArray(digRows) ? digRows : []) {
+    const d = obj(row);
+    if (str(d.id)) dig[str(d.id)] = { missing: str(d.missing), detail: str(d.detail).slice(0, 240), settledBy: str(d.settled_by) };
+  }
   const topup = Array.isArray(tu.ids) ? { added: tu.ids.length, on: str(tu.added).slice(0, 10), heldBefore: Number(tu.held_before) || 0 } : null;
   const ch = obj(readJson(join(results, 'chain.json')));
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
@@ -365,5 +373,5 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
         steps: ch.steps.map(obj).map((s) => ({ title: str(s.title) || str(s.proposal), lever: str(s.lever), closed: num(s.closed), solved: num(s.solved), n: num(s.n), kept: s.kept === true, skipped: s.skipped === true, reason: str(s.reason).slice(0, 300) })),
       }
     : null;
-  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise, topup, chain };
+  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise, topup, chain, dig };
 }

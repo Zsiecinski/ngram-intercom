@@ -27,6 +27,7 @@ interface Report {
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
   noise: { intercom: number; real: number } | null;
   topup: { added: number; on: string; heldBefore: number } | null;
+  dig: Record<string, { missing: string; detail: string; settledBy: string }>;
   chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
@@ -324,6 +325,25 @@ export async function renderReplay(shell: Shell): Promise<void> {
         h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom in December, with the real Hannah and the real merchant.'),
         h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.'))),
       details));
+
+    // 1b. chats that fail in every run without a fix: read these before any fix is tried
+    if (base.length > 1) {
+      const dig = data.dig ?? {};
+      const solvedIn = (id: string) => base.filter((r) => r.scores[id]?.label === 'resolved').length;
+      const closedIn = (id: string) => base.filter((r) => r.scores[id]?.ires).length;
+      const never = chats.filter((c) => solvedIn(c.id) === 0).sort((a, b) => closedIn(a.id) - closedIn(b.id));
+      const neverClosed = never.filter((c) => closedIn(c.id) === 0).length;
+      const MISSING: Record<string, string> = { not_settled: 'Never settled in real life', store_data: 'Could not see the store', account_data: 'Could not see the account', wrong_article: 'Right article not shown', fact_not_in_articles: 'Fact is in no article', skill: 'Skill path', behaviour: 'Had what she needed', person_work: 'Needs a person' };
+      const read = never.filter((c) => dig[c.id]).length;
+      if (never.length) out.append(section(`Never solved without a fix: ${never.length} of ${chats.length} chats`, `These chats were not solved in any of the ${base.length} runs of Hannah as she is today, and ${neverClosed} of them never closed either. A chat that fails every time points at something missing from the test or from her setup, not at wording, so these are read first. ${read ? `${read} have been read closely against the real chat.` : 'None has been read closely yet.'}`,
+        h('div', { class: 'bt-narrow' }, table(['Chat', 'Topic', 'Closed', 'Real chat', 'What was missing'], never.map((c) => [
+          c.id,
+          c.topic,
+          `${closedIn(c.id)} of ${base.length}`,
+          actual?.scores[c.id] ? (actual.scores[c.id]!.label === 'resolved' ? 'Solved' : 'Not solved') : '–',
+          dig[c.id] ? h('span', {}, h('strong', {}, MISSING[dig[c.id]!.missing] ?? dig[c.id]!.missing), `. ${dig[c.id]!.detail}`) : 'Not read yet',
+        ])))));
+    }
 
     // 2. running total
     const lineRuns = [actual, ...data.runs.filter((r) => r.version !== 'actual' && r.set === run.set && (r.run === 1 || r.key === run.key))].filter((r): r is Run => r !== null);
