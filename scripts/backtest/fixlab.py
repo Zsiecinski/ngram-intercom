@@ -66,11 +66,13 @@ def suggest(base, dry=False):
         tried.append({"name": lv.get("name"), "what_it_tried": lv.get("summary"), "rewrote": list((lv.get("replace") or {}).keys()),
                       "closed_without_a_person": [closed(r) for r in runs.values()] or "not run yet"})
 
+    gp = os.path.join("results", "groups.json")
+    fix = json.load(open(gp)) if os.path.exists(gp) else {}
     seen, cases = set(), []
     for run, chats in base_runs.items():
         for cid, d in chats.items():
             label = d["score"].get("label")
-            if label in BAD and cid not in seen:
+            if label in BAD and cid not in seen and fix.get(cid, {}).get("group", "fixable") == "fixable":
                 seen.add(cid)
                 cases.append({"topic": topics.get(cid, "other"), "result": label, "reviewer_note": d["score"].get("reason"),
                               "chat": json.dumps(d.get("convo"), ensure_ascii=False)[:3500]})
@@ -94,6 +96,7 @@ def suggest(base, dry=False):
         "CURRENT GUIDANCE IN FULL:\n" + prefix,
         f"WITHOUT ANY FIX, chats closed without a person out of 50, per run: {base_closed}",
         "FIXES ALREADY TRIED:\n" + json.dumps(tried, ensure_ascii=False, indent=1),
+        "The chats below are only ones guidance could fix. Billing questions that need account data, requests the product cannot do, and work only a person can do are left out, so do not aim the fix at those.",
         f"CHATS THAT WENT BADLY ({len(cases)}):\n" + json.dumps(cases, ensure_ascii=False, indent=1),
     ])
     if dry:  # sizes only, no model call, no chat text
@@ -118,6 +121,37 @@ def suggest(base, dry=False):
                "why": clean(out.get("why")), "replace": {target: text}, "proposed_at": now(), "cases_read": len(cases)},
               open(os.path.join("proposals", name + ".json"), "w"), ensure_ascii=False, indent=1)
     return {"name": name}
+
+
+GROUPS = ("fixable", "billing", "product", "team")
+
+
+def groups():
+    """Sort the practice chats by what it would take to close them without a person. One model call, from the answer keys."""
+    import replay
+
+    chats = {i: c for i, c in replay.load_chats().items() if c.get("set") == "A"}
+    topics = json.load(open(os.path.join(replay.DATA, "topics.json")))
+    rows = [{"id": i, "topic": topics.get(i, "other"), "answer_key": c.get("answer_key", "")[:1200]} for i, c in sorted(chats.items())]
+    system = (
+        "Each item is one real support chat for a Shopify size chart app, with its topic and an answer key saying what the merchant needed and what settled it. "
+        "Hannah is the AI agent. She can only talk: she answers from help articles and guidance. Sort every chat into exactly one group. "
+        '"fixable": better guidance or help content alone could let Hannah settle it (how-to, setup, placement, explaining how something works, including general pricing or plan questions answered by public information). '
+        '"billing": about this merchant\'s own charges, invoices, plan, trial, refund or cancellation, where settling it needs their account data or a billing action. '
+        '"product": the merchant wants something the product has no self-serve way to do, so the team must do it by hand (for example an export of their data, a bulk import or migration done for them, a setting only staff can change). '
+        '"team": anything else only a person can settle (a bug, work inside the merchant\'s store or theme code, a judgment call). '
+        'For "billing" also give "needs": "lookup" if seeing the merchant\'s charges or plan would have been enough for Hannah to answer, or "person" if a person had to act (refund, cancel, change a charge). For other groups set "needs" to "". '
+        "Give a reason of at most 15 plain words with no names, shop names or quotes. Never use em dashes. "
+        'Reply with one JSON object only: {"chats": [{"id": "...", "group": "...", "needs": "...", "reason": "..."}]} with every id exactly once.'
+    )
+    out = replay.call("sonnet", system, json.dumps(rows, ensure_ascii=False))
+    got = {str(r.get("id")): r for r in out.get("chats", [])}
+    missing = [i for i in chats if i not in got or got[i].get("group") not in GROUPS]
+    if missing:
+        raise RuntimeError(f"{len(missing)} chats came back unsorted")
+    res = {i: {"group": got[i]["group"], "needs": got[i].get("needs") if got[i].get("needs") in ("lookup", "person") else "", "reason": str(got[i].get("reason", "")).replace("\u2014", ", ")[:160]} for i in chats}
+    json.dump(res, open(os.path.join("results", "groups.json"), "w"), ensure_ascii=False, indent=1)
+    return {}
 
 
 def run(name, base):
@@ -150,12 +184,16 @@ def run(name, base):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["suggest", "run"])
-    ap.add_argument("--base", required=True)
+    ap.add_argument("cmd", choices=["suggest", "run", "groups"])
+    ap.add_argument("--base")
     ap.add_argument("--name")
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args()
     try:
+        if a.cmd == "groups":
+            groups()
+            print(json.dumps(__import__("collections").Counter(v["group"] + (":" + v["needs"] if v["needs"] else "") for v in json.load(open("results/groups.json")).values())))
+            sys.exit(0)
         result = suggest(a.base, a.dry) if a.cmd == "suggest" else run(a.name, a.base)
         set_state(status="done", finished=now(), **result)
     except Exception as e:  # the page shows this line, so keep it short and free of chat text

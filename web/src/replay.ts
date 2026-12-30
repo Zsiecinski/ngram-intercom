@@ -14,12 +14,14 @@ interface Summary {
   firstAsk: Record<string, number>; keptGoing: number; topics: Record<string, { n: number; real: number; intercom: number; asks: number }>;
 }
 interface Flip { n: number; up: string[]; down: string[]; p: number }
-interface Run { key: string; version: string; run: number; lever: string; baseline: boolean; set: string; ranOn: string | null; summary: Summary; scores: Record<string, Score> }
+interface Run { key: string; version: string; run: number; lever: string; baseline: boolean; set: string; ranOn: string | null; summary: Summary; scores: Record<string, Score>; outside: Record<string, Score> }
+interface Chat { id: string; date: string; week: string; topic: string; set: string; group: string; needs: string; why: string }
 interface Report {
   intercomAppId: string;
   baseline: string | null;
   fixesTried: number;
-  chats: Array<{ id: string; date: string; week: string; topic: string; set: string }>;
+  chats: Chat[];
+  others: Chat[];
   runs: Run[];
   versions: Array<{ version: string; lever: string; baseline: boolean; summary: string | null; changes: Array<{ key: string; title: string; before: string; after: string }> }>;
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
@@ -55,8 +57,24 @@ function runName(r: Run): string {
 const label = (l: string | undefined) => (l ? (LABEL_NAMES[l] ?? words(l)) : '');
 const endNote = (s: Score | undefined): string => (s?.end === 'max_turns' ? 'Replay ran out of turns before the chat finished. ' : s?.end === 'diverged' ? 'Replay stopped early: the stand-in merchant could not follow the real chat any further. ' : '');
 
-function section(title: string, note: string, ...body: Array<HTMLElement | null>): HTMLElement {
-  return h('section', { class: 'section' }, h('header', {}, h('h2', {}, title), h('span', { class: 'muted small' }, note)), h('div', { class: 'bt-body' }, ...body));
+/** A section that folds. Closed, it shows its title and one takeaway line (its first lead line, or the note). */
+function section(title: string, note: string, ...body: Array<HTMLElement | null>): HTMLDetailsElement {
+  return fold(true, title, note, body);
+}
+function fold(hoist: boolean, title: string, note: string, body: Array<HTMLElement | null>): HTMLDetailsElement {
+  const first = body.find((b) => b !== null);
+  const take = hoist && first?.classList.contains('bt-lead') ? first.textContent ?? '' : '';
+  const el = h('details', { class: 'section bt-fold' },
+    h('summary', {}, h('h2', {}, title), h('span', { class: 'bt-take' }, take || note)),
+    h('div', { class: 'bt-body' }, take ? h('p', { class: 'muted small bt-note' }, note) : null, ...body));
+  el.addEventListener('toggle', () => window.dispatchEvent(new Event('resize')));
+  return el;
+}
+function openSection(title: string, note: string, ...body: Array<HTMLElement | null>): HTMLDetailsElement {
+  const el = fold(false, title, note, body);
+  el.open = true;
+  el.classList.add('bt-main');
+  return el;
 }
 
 function table(head: string[], rows: Array<Array<string | HTMLElement>>): HTMLElement {
@@ -99,13 +117,15 @@ export async function renderReplay(shell: Shell): Promise<void> {
   const link = (id: string) => h('a', { href: `https://app.intercom.com/a/apps/${data.intercomAppId}/inbox/inbox/conversation/${id}`, target: '_blank', rel: 'noopener noreferrer' }, id);
   const charts: echarts.ECharts[] = [];
   new ResizeObserver(() => charts.forEach((c) => c.resize())).observe(main);
+  window.addEventListener('resize', () => charts.forEach((c) => c.resize()));
+  main.classList.add('bt-page');
 
   // Fix lab: propose the next fix and run it, each only on a button press.
   interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number }
   interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
   interface Lab { job: Job | null; proposals: Proposal[]; cost: { suggest: number; run: number } }
   const labBody = h('div');
-  const labEl = section('Try another fix', 'Nothing here runs until you press a button. It all happens on the test copy: nothing changes in Intercom or in the live Hannah.', labBody);
+  const labEl = openSection('Try another fix', 'Nothing here runs until you press a button. It all happens on the test copy: nothing changes in Intercom or in the live Hannah.', labBody);
   const tok = (n: number) => (n >= 100_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}k`);
   let labTimer = 0;
   let wasRunning = false;
@@ -149,7 +169,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
       const run = h('button', { class: 'btn primary', type: 'button' }, 'Run this test');
       run.disabled = running;
       run.addEventListener('click', () => {
-        if (window.confirm(`Run "${p.title}" on the 50 practice chats? It uses about ${tok(lab.cost.run)} tokens and takes roughly 10 to 15 minutes.`)) void act('run', { name: p.name });
+        if (window.confirm(`Run "${p.title}" on the practice chats? It uses about ${tok(lab.cost.run)} tokens and takes roughly 10 to 15 minutes.`)) void act('run', { name: p.name });
       });
       const drop = h('button', { class: 'btn link', type: 'button' }, 'Discard');
       drop.addEventListener('click', () => void act('discard', { name: p.name }));
@@ -160,7 +180,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
         h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites one piece of guidance: "${p.targetTitle}". See old and new`),
           h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, p.oldText)), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, p.newText)))),
         h('div', { class: 'bar' }, run, drop),
-        h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays the 50 practice chats once with this fix, then adds the result to this page as a new fix.`),
+        h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays all the practice chats once with this fix, then adds the result to this page as a new fix.`),
       ));
     }
     const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest a different fix' : 'Suggest next fix');
@@ -183,12 +203,6 @@ export async function renderReplay(shell: Shell): Promise<void> {
     // 1. the short version, in plain words; codes and ranges sit under Details
     const isFix = !run.baseline;
     const baseOthers = base.filter((r) => r.key !== run.key);
-    const avg = (rs: Run[], rate: (s: Summary) => Rate): string => {
-      if (!rs.length) return '–';
-      const mean = rs.reduce((n, r) => n + rate(r.summary).k, 0) / rs.length;
-      return `${Number.isInteger(mean) ? mean : mean.toFixed(1)} of ${rs[0]!.summary.n}`;
-    };
-    const of = (r: Run | null, rate: (s: Summary) => Rate) => (r ? `${rate(r.summary).k} of ${r.summary.n}` : '–');
     const verdict = (): string => {
       if (!isFix) return baseOthers.length ? 'Nothing was changed in this run. The difference between it and the other run is the normal wobble of the test.' : 'Nothing was changed in this run.';
       if (base.length < 2) return 'Result: there is only one run without the fix, so there is no way yet to tell a real change from chance.';
@@ -221,25 +235,48 @@ export async function renderReplay(shell: Shell): Promise<void> {
       ? h('p', { class: 'bt-lead' }, h('strong', {}, 'What we tried: '), fixInfo?.summary ?? 'One change to her setup. See "What each fix changed" below.')
       : h('p', { class: 'bt-lead' }, h('strong', {}, 'What this is: '), 'Hannah as she is today. The same real chats were played again against a copy of her current setup, with nothing changed. It is the starting point every fix is compared with.');
     const second = isFix ? `Without the fix${base.length > 1 ? ` (avg of ${base.length} runs)` : ''}` : 'Same test, run again';
-    const secondOf = (rate: (s: Summary) => Rate) => (isFix ? avg(base, rate) : of(baseOthers[0] ?? null, rate));
-    const results = table(['', isFix ? 'With the fix' : 'This run', second, 'Real chats'], [
-      ['Closed without a person', h('strong', {}, of(run, (s) => s.intercom)), secondOf((s) => s.intercom), of(actual, (s) => s.intercom)],
-    ]);
-    results.classList.add('bt-results');
+    const n = run.summary.n;
+    const meanK = (rs: Run[]) => (rs.length ? rs.reduce((t, r) => t + r.summary.intercom.k, 0) / rs.length : null);
+    const baseK = isFix ? meanK(base) : (baseOthers[0]?.summary.intercom.k ?? null);
+    const baseKs = base.map((r) => r.summary.intercom.k);
+    const wobbleK = baseKs.length > 1 ? Math.max(...baseKs) - Math.min(...baseKs) : 0;
+    const diff = isFix && baseK !== null ? run.summary.intercom.k - baseK : null;
+    // Same rule as the result line: only a move bigger than the wobble counts as better or worse.
+    const kNow = run.summary.intercom.k;
+    const tone = diff === null ? '' : baseKs.length > 1 && kNow > Math.max(...baseKs) + wobbleK ? 'good' : baseKs.length > 1 && kNow < Math.min(...baseKs) - wobbleK ? 'bad' : 'flat';
+    const one = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+    const card = (label: string, k: number | null, cls: string, chip: HTMLElement | null = null) => h('div', { class: `bt-stat ${cls}` },
+      h('div', { class: 'bt-stat-label' }, label),
+      h('div', { class: 'bt-stat-num' }, k === null ? '–' : `${Math.round((k / n) * 100)}%`),
+      h('div', { class: 'bt-stat-sub' }, k === null ? '' : `${one(k)} of ${n} chats`),
+      chip);
+    const chip = diff === null ? null : h('div', { class: `bt-chip ${tone}` }, `${diff > 0 ? '+' : ''}${one(diff)} ${Math.abs(diff) === 1 ? 'chat' : 'chats'}${tone === 'flat' ? ', inside the normal wobble' : ''}`);
+    const results = h('div', {},
+      h('div', { class: 'bt-stat-title' }, 'Chats closed without a person'),
+      h('div', { class: 'bt-stats' },
+        card(isFix ? 'With the fix' : 'This run', run.summary.intercom.k, 'pick', chip),
+        card(second, baseK, 'base'),
+        card('Real chats', actual ? actual.summary.intercom.k : null, 'actual')));
+    const aside = data.others.filter((c) => c.id in run.outside);
+    const countOf = (g: string) => aside.filter((c) => c.group === g).length;
+    const scope = aside.length
+      ? h('p', { class: 'muted small bt-scope' }, `Scored on the ${n} practice chats that better guidance could close. ${aside.length} more are set aside in their own section below, because no guidance change can close them: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`)
+      : null;
     const range = (r: Run, rate: (s: Summary) => Rate) => `${rate(r.summary).k} of ${r.summary.n}, ${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
     const details = h('details', { class: 'bt-details' }, h('summary', {}, 'Details: each run and its range'),
       h('div', { class: 'bt-tags' }, setTag(run.set)),
       table(['Run', 'Closed without a person, with 95% range', 'Actually solved, with 95% range'], cols.map((r) => [runName(r), range(r, (s) => s.intercom), range(r, (s) => s.real)])));
-    out.append(section(isFix ? fixName(run.version, run.lever) : runName(run), `${run.summary.n} real Kiwi chats, played again.`,
+    out.append(openSection(isFix ? fixName(run.version, run.lever) : runName(run), `${run.summary.n} real Kiwi chats, played again.`,
       tried,
       results,
+      scope,
       h('p', { class: 'bt-lead bt-verdict' }, verdict()),
       quality(),
-      h('ul', { class: 'bt-plain' },
+      h('details', { class: 'bt-details' }, h('summary', {}, 'What these words mean'), h('ul', { class: 'bt-plain' },
         h('li', {}, h('strong', {}, 'Closed without a person: '), 'the chat ended with no handoff to the team. This is how Intercom counts a chat as resolved, even if the merchant just left.'),
         h('li', {}, h('strong', {}, 'Quality: '), 'a stricter check. A reviewer model read every chat and judged whether the merchant got a correct, complete answer. The counts are under Details.'),
         h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom in December, with the real Hannah and the real merchant.'),
-        h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.')),
+        h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.'))),
       details));
 
     // 2. running total
@@ -359,10 +396,11 @@ export async function renderReplay(shell: Shell): Promise<void> {
 
     // Real chats only: asking for a person over time, by how early they asked and by topic
     if (actual) {
-      const real = data.chats.filter((c) => c.id in actual.scores);
+      const allReal = { ...actual.scores, ...actual.outside };
+      const real = [...data.chats, ...data.others].filter((c) => c.id in allReal).sort((x, y) => x.date.localeCompare(y.date));
       const rWeeks = [...new Set(real.map((c) => c.week))].sort();
       const inWeek = (w: string) => real.filter((c) => c.week === w);
-      const turnOf = (id: string) => actual.scores[id]!.ask;
+      const turnOf = (id: string) => allReal[id]!.ask;
       const bands: Array<[string, (t: number) => boolean, string]> = [['Asked in message 1', (t) => t === 1, '#a8421d'], ['In message 2 or 3', (t) => t === 2 || t === 3, '#c98a2b'], ['In message 4 or later', (t) => t >= 4, '#d9c9a3']];
       const share = (w: string, test: (t: number) => boolean) => {
         const cs = inWeek(w);
@@ -483,6 +521,26 @@ export async function renderReplay(shell: Shell): Promise<void> {
     out.append(section('What each fix changed', "The piece of Hannah's guidance each fix rewrote, old and new side by side. Only the test copy is changed, never the live Hannah.", changed));
 
     // 9. runs and their sample
+    if (aside.length) {
+      const closedIn = (r: Run | null, ids: string[]) => (r ? ids.filter((id) => r.outside[id]?.ires).length : null);
+      const tagOf = (c: Chat): [string, string] => (c.group === 'billing' ? (c.needs === 'lookup' ? ['Needs a billing lookup', 'billing'] : ['Billing, needs a person', 'issue']) : c.group === 'product' ? ['Needs a product change', 'feature'] : ['Needs a person', 'issue']);
+      const block = (g: string, title: string, note: string): HTMLElement | null => {
+        const cs = aside.filter((c) => c.group === g);
+        if (!cs.length) return null;
+        const ids = cs.map((c) => c.id);
+        return h('div', { class: 'bt-aside' },
+          h('h3', { class: 'bt-h3' }, `${title} (${cs.length})`),
+          h('p', { class: 'bt-p' }, note),
+          h('p', { class: 'muted small' }, `Closed without a person: ${closedIn(actual, ids) ?? '–'} of ${cs.length} in the real chats, ${closedIn(run, ids) ?? '–'} of ${cs.length} ${isFix ? 'with the fix' : 'in this run'}.`),
+          ...cs.map((c) => h('div', { class: 'bt-flip' }, h('div', {}, h('span', { class: `tag ${tagOf(c)[1]}` }, tagOf(c)[0]), ' ', link(c.id), h('span', { class: 'muted small' }, ` ${words(c.topic)}`)), h('div', { class: 'muted small' }, c.why))));
+      };
+      const lookups = aside.filter((c) => c.needs === 'lookup').length;
+      out.append(section('Set aside: chats guidance cannot fix', 'These chats are not in the score above, so they cannot drag a fix down or flatter it. They were sorted by a model from a short summary of each real chat.',
+        h('p', { class: 'bt-lead' }, `${aside.length} of the ${n + aside.length} practice chats are set aside: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`),
+        block('billing', 'Billing', `About the merchant's own charges, plan or refund. ${lookups} of these could likely be answered if Hannah could see the account (the billing lookup, not wired yet). The rest need a person to act, such as a refund or a credit.`),
+        block('product', 'Needs a product change', 'The merchant asked for something the app has no self-serve way to do, such as an export, so the team has to do it by hand.'),
+        block('team', 'Needs a person', "A bug, or work inside the merchant's store or theme, that only a teammate can do.")));
+    }
     out.children[0]?.after(labEl);
     out.append(section('All runs', 'Practice chats (set A) are the 50 we try fixes on. Held-back chats (set B) are 178 more that stay untouched until a fix is chosen, to check it for real.', table(
       ['Run', 'When', 'Code', 'Chats used', 'Chats', 'Closed without a person', 'Actually solved', 'Against Hannah today'],

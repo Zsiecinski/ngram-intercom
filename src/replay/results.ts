@@ -25,6 +25,12 @@ export interface Chat {
   week: string;
   topic: string;
   set: string;
+  /** What it would take to close the chat without a person: fixable, billing, product or team. */
+  group: string;
+  /** For billing chats: lookup (seeing the account would do) or person. */
+  needs: string;
+  /** The sorter's short reason. Model-written, never chat text. */
+  why: string;
 }
 
 export interface Rate {
@@ -65,7 +71,10 @@ export interface Run {
   /** Day the run was made (UTC), from the run folder. Null for the real chats. */
   ranOn: string | null;
   summary: Summary;
+  /** Scores for the chats a guidance fix can move. Every number on the page is built from these. */
   scores: Record<string, Score>;
+  /** Scores for the chats set aside (billing, product change, needs a person). */
+  outside: Record<string, Score>;
 }
 
 export interface Change {
@@ -79,6 +88,8 @@ export interface Report {
   baseline: string | null;
   fixesTried: number;
   chats: Chat[];
+  /** Chats set aside from the main score, with the reason. */
+  others: Chat[];
   runs: Run[];
   versions: Array<{ version: string; lever: string; baseline: boolean; summary: string | null; changes: Change[] }>;
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
@@ -229,6 +240,19 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   const topics: Record<string, string> = {};
   for (const [id, topic] of Object.entries(obj(readJson(join(dataDir, 'topics.json'))))) topics[id] = str(topic) || 'other';
 
+  // Optional sorting of the chats (results/groups.json, written by scripts/backtest/fixlab.py groups).
+  const groups = obj(readJson(join(harnessDir, 'results', 'groups.json')));
+  const groupOf = (id: string): { group: string; needs: string; why: string } => {
+    const g = obj(groups[id]);
+    const group = ['billing', 'product', 'team'].includes(str(g.group)) ? str(g.group) : 'fixable';
+    return { group, needs: group === 'billing' && str(g.needs) === 'lookup' ? 'lookup' : group === 'billing' ? 'person' : '', why: group === 'fixable' ? '' : str(g.reason).slice(0, 200) };
+  };
+  const split = (scores: Record<string, Score>) => {
+    const inside: Record<string, Score> = {};
+    const outside: Record<string, Score> = {};
+    for (const [id, sc] of Object.entries(scores)) (groupOf(id).group === 'fixable' ? inside : outside)[id] = sc;
+    return { inside, outside };
+  };
   const chats: Chat[] = [];
   const actualIres: Record<string, boolean> = {};
   const compact = join(dataDir, 'compact.jsonl');
@@ -243,7 +267,7 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
       }
       const id = String(c.id ?? '');
       if (!/^\d+$/.test(id)) continue;
-      chats.push({ id, date: str(c.created_at), week: str(c.week_ny), topic: topics[id] ?? 'other', set: str(c.set) });
+      chats.push({ id, date: str(c.created_at), week: str(c.week_ny), topic: topics[id] ?? 'other', set: str(c.set), ...groupOf(id) });
       const resolved = obj(c.metrics).intercom_resolved;
       if (typeof resolved === 'boolean') actualIres[id] = resolved;
     }
@@ -275,12 +299,16 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   for (const set of [...new Set(chats.map((c) => c.set))].sort()) {
     const scores: Record<string, Score> = {};
     for (const [id, s] of Object.entries(original)) if (setOf.get(id) === set) scores[id] = { ...s, ires: actualIres[id] ?? s.ires };
-    if (Object.keys(scores).length >= MIN_CHATS) runs.push({ key: `actual:${set}`, version: 'actual', run: 0, lever: 'actual', baseline: false, set, ranOn: null, summary: summarize(scores, topics), scores });
+    const { inside, outside } = split(scores);
+    if (Object.keys(scores).length >= MIN_CHATS) runs.push({ key: `actual:${set}`, version: 'actual', run: 0, lever: 'actual', baseline: false, set, ranOn: null, summary: summarize(inside, topics), scores: inside, outside });
   }
   for (const v of found) {
     if (v.lever === 'baseline' && v.version !== baseline) continue;
     const isBase = v.version === baseline;
-    for (const r of v.runs) runs.push({ key: `${v.version}:${r.run}`, version: v.version, run: r.run, lever: v.lever, baseline: isBase, set: setName(r.scores), ranOn: r.ranOn, summary: summarize(r.scores, topics), scores: r.scores });
+    for (const r of v.runs) {
+      const { inside, outside } = split(r.scores);
+      runs.push({ key: `${v.version}:${r.run}`, version: v.version, run: r.run, lever: v.lever, baseline: isBase, set: setName(r.scores), ranOn: r.ranOn, summary: summarize(inside, topics), scores: inside, outside });
+    }
     versions.push({ version: v.version, lever: v.lever, baseline: isBase, ...(isBase ? { summary: null, changes: [] } : leverChanges(harnessDir, v.lever)) });
   }
 
@@ -293,6 +321,7 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
 
   const [b1, b2] = base;
   const noise = b1 && b2 ? { intercom: Math.abs(b1.summary.intercom.rate - b2.summary.intercom.rate), real: Math.abs(b1.summary.real.rate - b2.summary.real.rate) } : null;
-  const used = new Set(runs.flatMap((r) => Object.keys(r.scores)));
-  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: chats.filter((c) => used.has(c.id)), runs, versions, comparisons, noise };
+  const used = new Set(runs.flatMap((r) => [...Object.keys(r.scores), ...Object.keys(r.outside)]));
+  const mine = chats.filter((c) => used.has(c.id));
+  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise };
 }
