@@ -232,35 +232,96 @@ export async function renderReplay(shell: Shell): Promise<void> {
     }
     out.append(section('Chats that changed', `Chats that came out differently between two runs, with the reviewer model's note on each. Fixes tried so far: ${data.fixesTried}.`, flipBox));
 
-    // 5. outcome mix
+    // 5 to 7: one bar chart each, a plain takeaway on top, the full table under Details
+    const mean = (f: (r: Run) => number) => (base.length ? base.reduce((n, r) => n + f(r), 0) / base.length : 0);
+    const tidy = (v: number) => Math.round(v * 10) / 10;
+    const baseName = isFix ? `Without the fix${base.length > 1 ? ' (average)' : ''}` : `Hannah today${base.length > 1 ? ' (average of runs)' : ''}`;
+    const bars3 = (cats: string[], value: (r: Run, i: number) => number): HTMLElement => {
+      const el = h('div', { class: 'bt-chart' });
+      el.style.height = `${70 + cats.length * (isFix ? 58 : 44)}px`;
+      queueMicrotask(() => {
+        const chart = echarts.init(el);
+        charts.push(chart);
+        const row = (f: (i: number) => number) => cats.map((_, i) => tidy(f(i)));
+        chart.setOption({
+          animation: false,
+          grid: { left: 8, right: 28, top: 34, bottom: 8, containLabel: true },
+          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+          legend: { top: 0 },
+          xAxis: { type: 'value', minInterval: 1 },
+          yAxis: { type: 'category', inverse: true, data: cats, axisLabel: { width: 120, overflow: 'break' } },
+          series: [
+            ...(isFix ? [{ name: 'With the fix', type: 'bar', color: C.pick, data: row((i) => value(run, i)), label: { show: true, position: 'right' } }] : []),
+            ...(base.length ? [{ name: baseName, type: 'bar', color: C.base, data: row((i) => mean((r) => value(r, i))), label: { show: true, position: 'right' } }] : []),
+            ...(actual ? [{ name: 'Real chats', type: 'bar', color: C.actual, data: row((i) => value(actual, i)), label: { show: true, position: 'right' } }] : []),
+          ],
+        });
+      });
+      return el;
+    };
+    const fold = (title: string, ...body: HTMLElement[]) => h('details', { class: 'bt-details' }, h('summary', {}, title), ...body);
+    const lead = (text: string) => h('p', { class: 'bt-lead' }, text);
+    const vs = (mine: number, theirs: number, fewer: string, more: string, same: string) => (mine < theirs ? fewer : mine > theirs ? more : same);
+    const baseWord = isFix ? 'without it' : 'in the real chats';
+    const other = (f: (r: Run) => number) => (isFix ? mean(f) : actual ? f(actual) : 0);
+    const subject = isFix ? 'With the fix' : 'With Hannah as she is today';
+
+    // 5. asking for a person
+    const topics = Object.keys(run.summary.topics).sort((x, y) => run.summary.topics[y]!.n - run.summary.topics[x]!.n);
+    const askCats = ['Asked for a person', 'Asked in message 1', 'Asked in message 2', 'Asked in message 3', 'Asked in message 4 or later', 'Hannah carried on anyway'];
+    const askVal = (r: Run, i: number) => (i === 0 ? r.summary.asks : i === 5 ? r.summary.keptGoing : (r.summary.firstAsk[['1', '2', '3', '4+'][i - 1]!] ?? 0));
+    const asksMine = run.summary.asks;
+    const asksOther = other((r) => r.summary.asks);
+    out.append(section('Asking for a person', 'How many merchants asked for a human, and how early in the chat.',
+      lead(`${subject}, ${vs(asksMine, asksOther, 'fewer merchants asked for a person', 'more merchants asked for a person', 'the same number of merchants asked for a person')}: ${asksMine} of ${run.summary.n}, against ${tidy(asksOther)} ${baseWord}.`),
+      bars3(askCats, askVal),
+      fold('Details: every run, and asks by topic',
+        table(['Run', 'Chats where they asked', 'In message 1', 'Message 2', 'Message 3', 'Message 4 or later', 'Hannah carried on anyway'], cols.map((r) => [runName(r), `${r.summary.asks} of ${r.summary.n} (${pct(r.summary.asks / Math.max(1, r.summary.n), 0)})`, ...['1', '2', '3', '4+'].map((t) => String(r.summary.firstAsk[t] ?? 0)), String(r.summary.keptGoing)])),
+        table(['Topic', 'Chats', ...cols.map((r) => `Asked: ${runName(r)}`)], topics.map((t) => [words(t), String(run.summary.topics[t]!.n), ...cols.map((r) => String(r.summary.topics[t]?.asks ?? 0))]))),
+    ));
+
+    // 6. how the chats went
     const ends = (r: Run, end: string) => Object.values(r.scores).filter((s) => s.end === end).length;
     const extra = [...new Set(cols.flatMap((r) => Object.keys(r.summary.labels)))].filter((l) => !LABELS.includes(l));
-    out.append(section('How the chats went', 'A reviewer model read every chat and put it in one of these groups. The last rows show replays that stopped early, which is a limit of the test and not a mistake by Hannah.', table(
-      ['Outcome', ...cols.map(runName)],
-      [...[...LABELS, ...extra].map((l) => [label(l), ...cols.map((r) => String(r.summary.labels[l] ?? 0))]), ['Harmful answers', ...cols.map((r) => String(r.summary.harm))], ['Chats', ...cols.map((r) => String(r.summary.n))], ['Replay ran out of turns', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'max_turns'))))], ['Replay stopped early (could not follow the real chat)', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'diverged'))))]],
-    )));
-
-    // 6. asking for a human
-    const topics = Object.keys(run.summary.topics).sort((x, y) => run.summary.topics[y]!.n - run.summary.topics[x]!.n);
-    out.append(section('Asking for a person', 'Chats where the merchant asked for a human, and how far into the chat they first asked.',
-      table(['Run', 'Chats where they asked', 'In message 1', 'Message 2', 'Message 3', 'Message 4 or later', 'Hannah carried on anyway'], cols.map((r) => [runName(r), `${r.summary.asks} of ${r.summary.n} (${pct(r.summary.asks / Math.max(1, r.summary.n), 0)})`, ...['1', '2', '3', '4+'].map((t) => String(r.summary.firstAsk[t] ?? 0)), String(r.summary.keptGoing)])),
-      table(['Topic', 'Chats', ...cols.map((r) => `Asked: ${runName(r)}`)], topics.map((t) => [words(t), String(run.summary.topics[t]!.n), ...cols.map((r) => String(r.summary.topics[t]?.asks ?? 0))])),
+    const allLabels = [...LABELS, ...extra];
+    const goodOf = (r: Run) => (r.summary.labels.resolved ?? 0) + (r.summary.labels.correct_handoff ?? 0);
+    out.append(section('How the chats went', 'A reviewer model read every chat and put it in one of these groups.',
+      lead(`${subject}, ${goodOf(run)} of ${run.summary.n} chats went the right way (solved, or handed off when they should be), against ${tidy(other(goodOf))} ${baseWord}.`),
+      bars3(allLabels.map(label), (r, i) => r.summary.labels[allLabels[i]!] ?? 0),
+      fold('Details: every run, and replays that stopped early', table(
+        ['Result', ...cols.map(runName)],
+        [...allLabels.map((l) => [label(l), ...cols.map((r) => String(r.summary.labels[l] ?? 0))]), ['Harmful answers', ...cols.map((r) => String(r.summary.harm))], ['Chats', ...cols.map((r) => String(r.summary.n))], ['Replay ran out of turns', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'max_turns'))))], ['Replay stopped early (could not follow the real chat)', ...cols.map((r) => (r.version === 'actual' ? '–' : String(ends(r, 'diverged'))))]],
+      ), h('div', { class: 'muted small' }, 'A replay that stopped early is a limit of the test, not a mistake by Hannah.')),
     ));
 
     // 7. topics
-    out.append(section('Topics', b1 && !run.baseline ? `What the chats were about. Change is against "${runName(b1)}". A topic is flagged when it lost 2 or more chats.` : 'What the chats were about, for this run.', table(
-      ['Topic', 'Chats', 'Closed without a person', 'Actually solved', ...(b1 && !run.baseline ? ['Closed, Hannah today', 'Change'] : [])],
-      topics.map((t) => {
-        const s = run.summary.topics[t]!;
-        const b = b1?.summary.topics[t];
-        const row: Array<string | HTMLElement> = [words(t), String(s.n), `${s.intercom} (${pct(s.intercom / s.n, 0)})`, `${s.real} (${pct(s.real / s.n, 0)})`];
-        if (b1 && !run.baseline) {
-          const d = s.intercom - (b?.intercom ?? 0);
-          row.push(b ? `${b.intercom} (${pct(b.intercom / b.n, 0)})` : '–', d <= -2 ? h('span', { class: 'bt-worse' }, `${d} chats, worse`) : `${d > 0 ? '+' : ''}${d} chats`);
-        }
-        return row;
-      }),
-    )));
+    const closedIn = (r: Run, t: string) => r.summary.topics[t]?.intercom ?? 0;
+    const worse = isFix ? topics.filter((t) => closedIn(run, t) - mean((r) => closedIn(r, t)) <= -2) : [];
+    const better = isFix ? topics.filter((t) => closedIn(run, t) - mean((r) => closedIn(r, t)) >= 2) : [];
+    const topicLine = !isFix
+      ? 'Chats closed without a person, by what the chat was about.'
+      : worse.length
+        ? `The fix lost 2 or more chats on: ${worse.map(words).join(', ')}.${better.length ? ` It gained 2 or more on: ${better.map(words).join(', ')}.` : ''}`
+        : better.length
+          ? `The fix gained 2 or more chats on: ${better.map(words).join(', ')}. No topic got clearly worse.`
+          : 'No topic moved by 2 or more chats with the fix.';
+    out.append(section('By topic', 'Chats closed without a person, by what the chat was about. The number after each topic is how many chats it had.',
+      lead(topicLine),
+      bars3(topics.map((t) => `${words(t)} (${run.summary.topics[t]!.n})`), (r, i) => closedIn(r, topics[i]!)),
+      fold('Details: every topic', table(
+        ['Topic', 'Chats', 'Closed without a person', 'Actually solved', ...(b1 && isFix ? ['Closed, Hannah today run 1', 'Change'] : [])],
+        topics.map((t) => {
+          const s = run.summary.topics[t]!;
+          const b = b1?.summary.topics[t];
+          const row: Array<string | HTMLElement> = [words(t), String(s.n), `${s.intercom} (${pct(s.intercom / s.n, 0)})`, `${s.real} (${pct(s.real / s.n, 0)})`];
+          if (b1 && isFix) {
+            const d = s.intercom - (b?.intercom ?? 0);
+            row.push(b ? `${b.intercom} (${pct(b.intercom / b.n, 0)})` : '–', d <= -2 ? h('span', { class: 'bt-worse' }, `${d} chats, worse`) : `${d > 0 ? '+' : ''}${d} chats`);
+          }
+          return row;
+        }),
+      )),
+    ));
 
     // 8. what changed
     const changed = h('div', {});
