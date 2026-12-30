@@ -253,7 +253,7 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
   const groups = obj(readJson(join(harnessDir, 'results', 'groups.json')));
   const groupOf = (id: string): { group: string; needs: string; why: string } => {
     const g = obj(groups[id]);
-    const group = ['billing', 'product', 'team'].includes(str(g.group)) ? str(g.group) : 'fixable';
+    const group = ['billing', 'product', 'team', 'unsettled'].includes(str(g.group)) ? str(g.group) : 'fixable';
     return { group, needs: group === 'billing' && str(g.needs) === 'lookup' ? 'lookup' : group === 'billing' ? 'person' : '', why: group === 'fixable' ? '' : str(g.reason).slice(0, 200) };
   };
   const split = (scores: Record<string, Score>) => {

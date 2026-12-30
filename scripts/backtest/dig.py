@@ -56,7 +56,9 @@ def main(version, ids_path, runs, root="results"):
         return d
     with cf.ThreadPoolExecutor(4) as ex:
         out = list(ex.map(one, ids))
-    json.dump(out, open(os.path.join("results", "dig.json"), "w"), ensure_ascii=False, indent=1)
+    path = os.path.join("results", "dig.json")   # keep earlier reads of other chats
+    old = [d for d in (json.load(open(path)) if os.path.exists(path) else []) if d.get("id") not in ids]
+    json.dump(old + out, open(path, "w"), ensure_ascii=False, indent=1)
     print(collections.Counter(d.get("missing") for d in out).most_common())
     for d in sorted(out, key=lambda d: str(d.get("missing"))):
         print(json.dumps({k: d.get(k) for k in ("id", "missing", "second", "settled_by", "what_settled_it", "detail", "article_with_answer", "confidence", "topic", "skill", "real_closed", "teammate_replied")}, ensure_ascii=False))

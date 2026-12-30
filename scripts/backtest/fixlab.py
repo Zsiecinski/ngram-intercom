@@ -321,7 +321,7 @@ def suggest(base, dry=False):
     return {"name": good[0]["name"], "count": len(good)}
 
 
-GROUPS = ("fixable", "billing", "product", "team")
+GROUPS = ("fixable", "billing", "product", "team", "unsettled")   # unsettled is set by hand after a close read, never by the sorter
 
 
 def groups(ids=None):

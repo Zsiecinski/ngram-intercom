@@ -307,7 +307,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const aside = data.others.filter((c) => c.id in run.outside);
     const countOf = (g: string) => aside.filter((c) => c.group === g).length;
     const scope = aside.length
-      ? h('p', { class: 'muted small bt-scope' }, `Scored on the ${n} practice chats that better guidance could solve. ${aside.length} more are set aside in their own section below, because no guidance change can close them: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`)
+      ? h('p', { class: 'muted small bt-scope' }, `Scored on the ${n} practice chats that better guidance could solve. ${aside.length} more are set aside in their own section below, because no guidance change can close them: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person${countOf('unsettled') ? `, ${countOf('unsettled')} that were never settled in real life` : ''}.`)
       : null;
     const range = (r: Run, rate: (s: Summary) => Rate) => `${rate(r.summary).k} of ${r.summary.n}, ${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
     const details = h('details', { class: 'bt-details' }, h('summary', {}, 'Details: each run and its range'),
@@ -627,7 +627,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     // 9. runs and their sample
     if (aside.length) {
       const closedIn = (r: Run | null, ids: string[]) => (r ? ids.filter((id) => r.outside[id]?.ires).length : null);
-      const tagOf = (c: Chat): [string, string] => (c.group === 'billing' ? (c.needs === 'lookup' ? ['Needs a billing lookup', 'billing'] : ['Billing, needs a person', 'issue']) : c.group === 'product' ? ['Needs a product change', 'feature'] : ['Needs a person', 'issue']);
+      const tagOf = (c: Chat): [string, string] => (c.group === 'unsettled' ? ['No real answer', 'other'] : c.group === 'billing' ? (c.needs === 'lookup' ? ['Needs a billing lookup', 'billing'] : ['Billing, needs a person', 'issue']) : c.group === 'product' ? ['Needs a product change', 'feature'] : ['Needs a person', 'issue']);
       const block = (g: string, title: string, note: string): HTMLElement | null => {
         const cs = aside.filter((c) => c.group === g);
         if (!cs.length) return null;
@@ -640,10 +640,11 @@ export async function renderReplay(shell: Shell): Promise<void> {
       };
       const lookups = aside.filter((c) => c.needs === 'lookup').length;
       out.append(section('Set aside: chats guidance cannot fix', 'These chats are not in the score above, so they cannot drag a fix down or flatter it. They were sorted by a model from a short summary of each real chat.',
-        h('p', { class: 'bt-lead' }, `${aside.length} of the ${n + aside.length} practice chats are set aside: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`),
+        h('p', { class: 'bt-lead' }, `${aside.length} of the ${n + aside.length} practice chats are set aside: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person${countOf('unsettled') ? `, ${countOf('unsettled')} that were never settled in real life` : ''}.`),
         block('billing', 'Billing', `About the merchant's own charges, plan or refund. ${lookups} of these could likely be answered if Hannah could see the account (the billing lookup, not wired yet). The rest need a person to act, such as a refund or a credit.`),
         block('product', 'Needs a product change', 'The merchant asked for something the app has no self-serve way to do, such as an export, so the team has to do it by hand.'),
-        block('team', 'Needs a person', "A bug, or work inside the merchant's store or theme, that only a teammate can do.")));
+        block('team', 'Needs a person', "A bug, or work inside the merchant's store or theme, that only a teammate can do."),
+        countOf('unsettled') ? block('unsettled', 'Never settled in real life', 'The merchant stopped replying before anyone found the cause or confirmed a fix, so there is no known answer to score Hannah against. Found by reading each chat that was never solved in any run.') : null));
     }
     out.children[0]?.after(labEl);
     const ch = data.chain;
