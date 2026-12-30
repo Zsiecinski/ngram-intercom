@@ -17,7 +17,7 @@ export interface ReplayOptions {
 }
 
 /** Rough token cost of one press, shown on the page before the button. */
-const COST = { suggest: 100_000, run: 2_750_000 };
+const COST = { suggest: 50_000, run: 2_750_000 };
 const NAME = /^[a-z0-9][a-z0-9-]{2,40}$/;
 
 interface JobState {
@@ -148,8 +148,8 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
         if (!p || !NAME.test(name)) return [];
         const [target, newText] = Object.entries((p.replace ?? {}) as Record<string, string>)[0] ?? ['', ''];
         const old = Array.isArray(guidance) ? guidance.find((g) => `guidance:${g.i}` === target) : undefined;
-        return [{ name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0) }];
-      }).sort((x, y) => y.proposedAt.localeCompare(x.proposedAt));
+        return [{ name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0), rank: Number(p.rank ?? 0), of: Number(p.of ?? 0), likely: Number(p.likely ?? 0) }];
+      }).sort((x, y) => y.proposedAt.localeCompare(x.proposedAt) || x.rank - y.rank);
     };
     const start = (req: FastifyRequest, kind: 'suggest' | 'run', name?: string) => {
       check(req);

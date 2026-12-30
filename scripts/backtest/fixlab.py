@@ -81,14 +81,17 @@ def suggest(base, dry=False):
     system = (
         "You improve the written guidance of Hannah, a customer support AI agent for a Shopify size chart app. "
         "You are given her current guidance, replayed chats that went badly with a reviewer's note on each, and fixes already tried. "
-        "Find the most common cause that guidance could fix, then propose ONE fix: a full rewrite of exactly one existing guidance item "
-        "into a clearer step by step procedure. Rules: never switch anything off or remove a duty; no one line patches; "
+        "Find the causes that guidance could fix, then propose FIVE different fixes, each aimed at a different cause or a clearly different approach. "
+        "Each fix is a full rewrite of exactly one existing guidance item into a clearer step by step procedure. Two fixes may rewrite the same item only if they take different approaches. "
+        "Rules: never switch anything off or remove a duty; no one line patches; "
         "do not repeat or lightly reword a fix already tried; Hannah cannot look up billing or charges; "
         "a merchant who asks for a person must still be passed on; write no merchant names, shop names or quotes from chats; "
-        "never use em dashes. Reply with one JSON object only, with these keys: "
+        "never use em dashes. For each fix, count honestly how many of the chats below it would likely have turned around; do not inflate it, and a chat may count for more than one fix. "
+        'Reply with one JSON object only: {"fixes": [five objects]}, each with these keys: '
         '"name" (2 to 4 lowercase words joined by hyphens), "title" (2 to 4 plain words), '
-        '"summary" (2 to 4 short sentences in plain English for a non technical reader: what Hannah will now do differently), '
-        '"why" (2 to 3 short plain sentences: what went wrong in the chats and in how many of them), '
+        '"summary" (2 to 3 short sentences in plain English for a non technical reader: what Hannah will now do differently), '
+        '"why" (one or two short plain sentences: what went wrong in the chats), '
+        '"likely_chats" (a whole number: how many of the chats below it would likely have turned around), '
         '"target" (the key of the guidance item to rewrite, such as guidance:13), "new_text" (the complete new text of that item).'
     )
     user = "\n\n".join([
@@ -105,22 +108,35 @@ def suggest(base, dry=False):
     out = replay.call("sonnet", system, user)
 
     keys = {f"guidance:{g['i']}": g for g in live}
-    target, text = str(out.get("target", "")), str(out.get("new_text", "")).replace("\u2014", ", ")
-    if target not in keys:
-        raise RuntimeError("the proposal named a guidance item that is not switched on")
-    if len(text) < 300:
-        raise RuntimeError("the proposal was too short to be a real rewrite")
-    name = re.sub(r"[^a-z0-9]+", "-", str(out.get("name", "")).lower()).strip("-")[:36] or "fix"
-    taken = {os.path.basename(p)[:-5] for p in glob.glob("levers/*.json") + glob.glob("proposals/*.json")}
-    base_name, n = name, 2
-    while name in taken or not NAME.match(name):
-        name, n = f"{base_name}-{n}", n + 1
     clean = lambda v: str(v or "").replace("\u2014", ", ").strip()
-    os.makedirs("proposals", exist_ok=True)
-    json.dump({"name": name, "title": clean(out.get("title")) or name.replace("-", " "), "summary": clean(out.get("summary")),
-               "why": clean(out.get("why")), "replace": {target: text}, "proposed_at": now(), "cases_read": len(cases)},
-              open(os.path.join("proposals", name + ".json"), "w"), ensure_ascii=False, indent=1)
-    return {"name": name}
+    taken = {os.path.basename(p)[:-5] for p in glob.glob("levers/*.json")}
+    good = []
+    for fx in out.get("fixes", []):
+        target, text = str(fx.get("target", "")), clean(fx.get("new_text"))
+        if target not in keys or len(text) < 300:
+            continue
+        name = re.sub(r"[^a-z0-9]+", "-", str(fx.get("name", "")).lower()).strip("-")[:36] or "fix"
+        base_name, n = name, 2
+        while name in taken or not NAME.match(name):
+            name, n = f"{base_name}-{n}", n + 1
+        taken.add(name)
+        try:
+            likely = max(0, min(len(cases), int(fx.get("likely_chats", 0))))
+        except (TypeError, ValueError):
+            likely = 0
+        good.append({"name": name, "title": clean(fx.get("title")) or name.replace("-", " "), "summary": clean(fx.get("summary")), "why": clean(fx.get("why")),
+                     "replace": {target: text}, "likely": likely, "cases_read": len(cases)})
+    if not good:
+        raise RuntimeError("no usable proposal came back")
+    # A new batch replaces proposals that were never run.
+    os.makedirs(os.path.join("proposals", "discarded"), exist_ok=True)
+    for old in glob.glob(os.path.join("proposals", "*.json")):
+        os.replace(old, os.path.join("proposals", "discarded", os.path.basename(old)))
+    good.sort(key=lambda g: -g["likely"])
+    stamp = now()
+    for rank, g in enumerate(good, 1):
+        json.dump({**g, "rank": rank, "of": len(good), "proposed_at": stamp}, open(os.path.join("proposals", g["name"] + ".json"), "w"), ensure_ascii=False, indent=1)
+    return {"name": good[0]["name"], "count": len(good)}
 
 
 GROUPS = ("fixable", "billing", "product", "team")

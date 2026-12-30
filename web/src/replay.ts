@@ -121,7 +121,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
   main.classList.add('bt-page');
 
   // Fix lab: propose the next fix and run it, each only on a button press.
-  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number }
+  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number }
   interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
   interface Lab { job: Job | null; proposals: Proposal[]; cost: { suggest: number; run: number } }
   const labBody = h('div');
@@ -149,7 +149,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     clear(labBody);
     if (job && running) {
       const what = job.kind === 'suggest'
-        ? 'Reading the chats that went wrong and writing a proposal. This usually takes a few minutes.'
+        ? 'Reading the chats that went wrong and writing five proposals. This usually takes a few minutes.'
         : job.phase === 'scoring'
           ? `Chats played. The reviewer is now reading them: ${job.scored} of ${job.total} done.`
           : `Playing the chats again with the fix: ${job.played} of ${job.total} done.`;
@@ -174,7 +174,8 @@ export async function renderReplay(shell: Shell): Promise<void> {
       const drop = h('button', { class: 'btn link', type: 'button' }, 'Discard');
       drop.addEventListener('click', () => void act('discard', { name: p.name }));
       labBody.append(h('div', { class: 'bt-proposal' },
-        h('h3', { class: 'bt-h3' }, `Proposed fix: ${p.title}`),
+        h('h3', { class: 'bt-h3' }, p.rank ? `${p.rank}. ${p.title}` : `Proposed fix: ${p.title}`, p.rank === 1 && p.of > 1 ? h('span', { class: 'tag how_to' }, 'Best bet') : null),
+        p.rank ? h('p', { class: 'muted small bt-note' }, `Ranked ${p.rank} of ${p.of}. Its own estimate: could turn around about ${p.likely} of the ${p.casesRead} fixable chats that went badly. That is a guess until it is tested.`) : null,
         h('p', { class: 'bt-p' }, h('strong', {}, 'What it would try: '), p.summary),
         h('p', { class: 'bt-p' }, h('strong', {}, 'Why: '), p.why),
         h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites one piece of guidance: "${p.targetTitle}". See old and new`),
@@ -183,10 +184,10 @@ export async function renderReplay(shell: Shell): Promise<void> {
         h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays all the practice chats once with this fix, then adds the result to this page as a new fix.`),
       ));
     }
-    const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest a different fix' : 'Suggest next fix');
+    const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest five new fixes' : 'Suggest five fixes');
     suggest.disabled = running;
     suggest.addEventListener('click', () => void act('suggest'));
-    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the chats that went wrong and the fixes already tried, then puts one proposed fix here in plain words. It does not run anything.`));
+    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the fixable chats that went wrong and the fixes already tried, then puts five proposed fixes here, best bet first. It replaces any proposals not yet run. It does not run anything.`));
   }
   void loadLab();
 
