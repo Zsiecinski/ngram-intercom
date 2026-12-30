@@ -27,7 +27,7 @@ interface Report {
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
   noise: { intercom: number; real: number } | null;
   topup: { added: number; on: string; heldBefore: number } | null;
-  chain: { chats: number; wobble: number; baseline: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
+  chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
 const LABELS = ['resolved', 'weak', 'correct_handoff', 'avoidable_handoff', 'loop', 'wrong', 'diverged'];
@@ -255,29 +255,26 @@ export async function renderReplay(shell: Shell): Promise<void> {
     const verdict = (): string => {
       if (!isFix) return baseOthers.length ? 'Nothing was changed in this run. The difference between it and the other run is the normal wobble of the test.' : 'Nothing was changed in this run.';
       if (base.length < 2) return 'Result: there is only one run without the fix, so there is no way yet to tell a real change from chance.';
-      const ks = base.map((r) => r.summary.intercom.k);
+      const ks = base.map((r) => r.summary.real.k);
       const lo = Math.min(...ks);
       const hi = Math.max(...ks);
       const wobble = hi - lo;
-      const k = run.summary.intercom.k;
+      const k = run.summary.real.k;
       const chatsWord = `${wobble} ${wobble === 1 ? 'chat' : 'chats'}`;
-      const span = `Without the fix, two runs of the very same test gave ${lo} and ${hi}, a wobble of ${chatsWord}.`;
+      const span = `Without the fix, two runs of the very same test solved ${lo} and ${hi} chats, a wobble of ${chatsWord}.`;
       if (k > hi + wobble) return `Result: the fix looks like a real improvement. ${span} The fix beat that by more than the wobble. It still has to hold on chats it was not tuned on.`;
       if (k < lo - wobble) return `Result: the fix looks like it made things worse. ${span} The fix fell below that by more than the wobble.`;
       return `Result: no real change. ${span} The fix landed inside that wobble, so it did not clearly help or hurt.`;
     };
-    // Quality flag: did the share of chats that were actually solved clearly move? Same chance test as the flips.
+    // Second number: chats closed without a person, judged by the same wobble rule.
     const quality = (): HTMLElement | null => {
-      if (!isFix || !base.length) return null;
-      const tests = data.comparisons.filter((c) => c.b === run.key && c.kind === 'lever').map((c) => c.real);
-      const dropped = tests.length > 0 && tests.every((f) => f.down.length > f.up.length) && tests.some((f) => f.p < 0.05);
-      const rose = tests.length > 0 && tests.every((f) => f.up.length > f.down.length) && tests.some((f) => f.p < 0.05);
-      const [name, cls, text] = dropped
-        ? ['Quality dropped', 'issue', 'Fewer chats were actually solved with the fix, by more than luck would explain.']
-        : rose
-          ? ['Quality improved', 'how_to', 'More chats were actually solved with the fix, by more than luck would explain.']
-          : ['Quality held', 'how_to', 'The number of chats Hannah actually solved did not clearly go up or down with the fix.'];
-      return h('p', { class: 'bt-lead bt-quality' }, h('span', { class: `tag ${cls}` }, name), ' ', text);
+      if (!isFix || base.length < 2) return null;
+      const ks = base.map((r) => r.summary.intercom.k);
+      const lo = Math.min(...ks);
+      const hi = Math.max(...ks);
+      const k = run.summary.intercom.k;
+      const [name, cls] = k > hi + (hi - lo) ? ['More chats closed', 'how_to'] : k < lo - (hi - lo) ? ['Fewer chats closed', 'issue'] : ['Closing held', 'how_to'];
+      return h('p', { class: 'bt-lead bt-quality' }, h('span', { class: `tag ${cls}` }, name), ' ', `Closed without a person: ${k} of ${run.summary.n} with the fix, ${lo} and ${hi} without it${actual ? `, ${actual.summary.intercom.k} in the real chats` : ''}. A chat can close without being solved, for example when the merchant just leaves, so this is the second number, not the main one.`);
     };
     const fixInfo = data.versions.find((v) => v.version === run.version);
     const tried = isFix
@@ -285,13 +282,13 @@ export async function renderReplay(shell: Shell): Promise<void> {
       : h('p', { class: 'bt-lead' }, h('strong', {}, 'What this is: '), 'Hannah as she is today. The same real chats were played again against a copy of her current setup, with nothing changed. It is the starting point every fix is compared with.');
     const second = isFix ? `Without the fix${base.length > 1 ? ` (avg of ${base.length} runs)` : ''}` : 'Same test, run again';
     const n = run.summary.n;
-    const meanK = (rs: Run[]) => (rs.length ? rs.reduce((t, r) => t + r.summary.intercom.k, 0) / rs.length : null);
-    const baseK = isFix ? meanK(base) : (baseOthers[0]?.summary.intercom.k ?? null);
-    const baseKs = base.map((r) => r.summary.intercom.k);
+    const meanK = (rs: Run[]) => (rs.length ? rs.reduce((t, r) => t + r.summary.real.k, 0) / rs.length : null);
+    const baseK = isFix ? meanK(base) : (baseOthers[0]?.summary.real.k ?? null);
+    const baseKs = base.map((r) => r.summary.real.k);
     const wobbleK = baseKs.length > 1 ? Math.max(...baseKs) - Math.min(...baseKs) : 0;
-    const diff = isFix && baseK !== null ? run.summary.intercom.k - baseK : null;
+    const diff = isFix && baseK !== null ? run.summary.real.k - baseK : null;
     // Same rule as the result line: only a move bigger than the wobble counts as better or worse.
-    const kNow = run.summary.intercom.k;
+    const kNow = run.summary.real.k;
     const tone = diff === null ? '' : baseKs.length > 1 && kNow > Math.max(...baseKs) + wobbleK ? 'good' : baseKs.length > 1 && kNow < Math.min(...baseKs) - wobbleK ? 'bad' : 'flat';
     const one = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
     const card = (label: string, k: number | null, cls: string, chip: HTMLElement | null = null) => h('div', { class: `bt-stat ${cls}` },
@@ -301,20 +298,20 @@ export async function renderReplay(shell: Shell): Promise<void> {
       chip);
     const chip = diff === null ? null : h('div', { class: `bt-chip ${tone}` }, `${diff > 0 ? '+' : ''}${one(diff)} ${Math.abs(diff) === 1 ? 'chat' : 'chats'}${tone === 'flat' ? ', inside the normal wobble' : ''}`);
     const results = h('div', {},
-      h('div', { class: 'bt-stat-title' }, 'Chats closed without a person'),
+      h('div', { class: 'bt-stat-title' }, 'Chats actually solved'),
       h('div', { class: 'bt-stats' },
-        card(isFix ? 'With the fix' : 'This run', run.summary.intercom.k, 'pick', chip),
+        card(isFix ? 'With the fix' : 'This run', run.summary.real.k, 'pick', chip),
         card(second, baseK, 'base'),
-        card('Real chats', actual ? actual.summary.intercom.k : null, 'actual')));
+        card('Real chats', actual ? actual.summary.real.k : null, 'actual')));
     const aside = data.others.filter((c) => c.id in run.outside);
     const countOf = (g: string) => aside.filter((c) => c.group === g).length;
     const scope = aside.length
-      ? h('p', { class: 'muted small bt-scope' }, `Scored on the ${n} practice chats that better guidance could close. ${aside.length} more are set aside in their own section below, because no guidance change can close them: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`)
+      ? h('p', { class: 'muted small bt-scope' }, `Scored on the ${n} practice chats that better guidance could solve. ${aside.length} more are set aside in their own section below, because no guidance change can close them: ${countOf('billing')} billing, ${countOf('product')} that need a product change, ${countOf('team')} that need a person.`)
       : null;
     const range = (r: Run, rate: (s: Summary) => Rate) => `${rate(r.summary).k} of ${r.summary.n}, ${pct(rate(r.summary).rate, 0)} (95% range ${pct(rate(r.summary).lo, 0)} to ${pct(rate(r.summary).hi, 0)})`;
     const details = h('details', { class: 'bt-details' }, h('summary', {}, 'Details: each run and its range'),
       h('div', { class: 'bt-tags' }, setTag(run.set)),
-      table(['Run', 'Closed without a person, with 95% range', 'Actually solved, with 95% range'], cols.map((r) => [runName(r), range(r, (s) => s.intercom), range(r, (s) => s.real)])));
+      table(['Run', 'Actually solved, with 95% range', 'Closed without a person, with 95% range'], cols.map((r) => [runName(r), range(r, (s) => s.real), range(r, (s) => s.intercom)])));
     out.append(openSection(isFix ? fixName(run.version, run.lever) : runName(run), `${run.summary.n} real Kiwi chats, played again.`,
       tried,
       results,
@@ -322,8 +319,8 @@ export async function renderReplay(shell: Shell): Promise<void> {
       h('p', { class: 'bt-lead bt-verdict' }, verdict()),
       quality(),
       h('details', { class: 'bt-details' }, h('summary', {}, 'What these words mean'), h('ul', { class: 'bt-plain' },
-        h('li', {}, h('strong', {}, 'Closed without a person: '), 'the chat ended with no handoff to the team. This is how Intercom counts a chat as resolved, even if the merchant just left.'),
-        h('li', {}, h('strong', {}, 'Quality: '), 'a stricter check. A reviewer model read every chat and judged whether the merchant got a correct, complete answer. The counts are under Details.'),
+        h('li', {}, h('strong', {}, 'Actually solved: '), 'the main score. A reviewer model read every chat and judged whether the merchant got a correct, complete answer without a person.'),
+        h('li', {}, h('strong', {}, 'Closed without a person: '), 'the second number. The chat ended with no handoff to the team. This is how Intercom counts a chat as resolved, even if the merchant just left.'),
         h('li', {}, h('strong', {}, 'Real chats: '), 'what actually happened in Intercom in December, with the real Hannah and the real merchant.'),
         h('li', {}, h('strong', {}, 'Without the fix: '), 'the same chats played again against a copy of Hannah as she is today, twice, to see how much the numbers move on their own.'))),
       details));
@@ -634,12 +631,12 @@ export async function renderReplay(shell: Shell): Promise<void> {
       const keptN = ch.steps.filter((x) => x.kept).length;
       const ran = ch.steps.filter((x) => !x.skipped).length;
       const take = `${ch.finished ? '' : 'Still running. '}${ran} ${ran === 1 ? 'fix' : 'fixes'} tested one after another on the ${ch.chats} fixable practice chats. ${keptN ? `${keptN} beat the wobble and ${keptN === 1 ? 'was' : 'were'} kept.` : 'None beat the wobble so far, so none was kept.'}`;
-      labEl.after(openSection('Fixes in a row: what was kept', `Each fix is tested on top of the ones kept before it. A fix is kept only if it closes more chats than the best so far by more than the wobble (${ch.wobble} chats: two runs without a fix gave ${ch.baseline.join(' and ')}).`,
+      labEl.after(openSection('Fixes in a row: what was kept', `Each fix is tested on top of the ones kept before it. A fix is kept only if it solves more chats than the best so far by more than the wobble (${ch.solvedWobble} chats: two runs without a fix solved ${ch.baselineSolved.join(' and ')}). Closed without a person is the second number (${ch.baseline.join(' and ')} without a fix).`,
         h('p', { class: 'bt-lead' }, take),
-        h('div', { class: 'bt-narrow' }, table(['Fix', 'Closed', 'Solved', 'Result'], ch.steps.map((x) => [
+        h('div', { class: 'bt-narrow' }, table(['Fix', 'Solved', 'Closed', 'Result'], ch.steps.map((x) => [
           x.title,
-          x.closed === null ? '–' : `${x.closed} of ${x.n}`,
-          x.solved === null ? '–' : String(x.solved),
+          x.solved === null ? '–' : `${x.solved} of ${x.n}`,
+          x.closed === null ? '–' : String(x.closed),
           h('span', {}, h('span', { class: `bt-chip ${x.kept ? 'good' : 'flat'}` }, x.kept ? 'Kept' : x.skipped ? 'Not tested' : 'Dropped'), ' ', h('span', { class: 'muted small' }, x.reason)),
         ])))));
     }

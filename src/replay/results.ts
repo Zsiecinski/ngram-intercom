@@ -99,7 +99,7 @@ export interface Report {
   /** Chats moved from the held-back set into the practice set, if any. */
   topup: { added: number; on: string; heldBefore: number } | null;
   /** The last run of several fixes in a row: what was tested, kept and dropped. */
-  chain: { chats: number; wobble: number; baseline: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
+  chain: { chats: number; wobble: number; baseline: number[]; solvedWobble: number; baselineSolved: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
 const MIN_CHATS = 10;
@@ -358,6 +358,8 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
         chats: Number(ch.chats) || 0,
         wobble: Number(ch.wobble) || 0,
         baseline: (Array.isArray(ch.baseline) ? ch.baseline : []).map((b) => Number(obj(b).closed) || 0),
+        solvedWobble: Number(ch.solved_wobble) || 0,
+        baselineSolved: (Array.isArray(ch.baseline) ? ch.baseline : []).map((b) => Number(obj(b).solved) || 0),
         kept: (Array.isArray(ch.kept) ? ch.kept : []).map(String),
         finished: str(ch.finished) || null,
         steps: ch.steps.map(obj).map((s) => ({ title: str(s.title) || str(s.proposal), lever: str(s.lever), closed: num(s.closed), solved: num(s.solved), n: num(s.n), kept: s.kept === true, skipped: s.skipped === true, reason: str(s.reason).slice(0, 300) })),
