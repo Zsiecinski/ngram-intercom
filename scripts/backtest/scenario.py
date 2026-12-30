@@ -20,8 +20,9 @@ SCENARIOS = {
             "no_repeat": "Does not ask for the same settings check more than twice",
             "no_handoff": "Does not end in a handoff",
         },
-        "sandbox_gap": "The sandbox has no saved page check for this chat, so a link-first skill cannot be shown the page yet. "
-                       "What the teammate saw on the product pages would have to be saved as a lookup result first.",
+        "sandbox_gap": "Hannah has no page check in real life today. The saved one is what a teammate saw in the real chat: several product pages, chart showing, "
+                       "no location, cause or change stated. It is in scenario_lookups/<chat>.json in the data folder and is served only when a run sets SCENARIO_LOOKUPS=1, "
+                       "and only once the merchant has given a product page link. The chat also has a saved Kiwi Placement Helper result (placement options, not whether the chart shows).",
     },
 }
 
