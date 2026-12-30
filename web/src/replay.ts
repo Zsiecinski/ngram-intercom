@@ -298,9 +298,26 @@ export async function renderReplay(shell: Shell): Promise<void> {
         return { t, n: cs.length, asked: as.length, first: as.filter((x) => x === 1).length, mid: as.length ? as[Math.floor((as.length - 1) / 2)]! : null };
       }).sort((x, y) => y.asked - x.asked || y.n - x.n);
       const top = byTopic[0];
+      // TLDR: earlier weeks against later weeks, overall and for the topic that moved most.
+      const cut = rWeeks[Math.ceil(rWeeks.length / 2)] ?? '';
+      const part = (cs: typeof real) => ({ n: cs.length, a: cs.filter((c) => turnOf(c.id) !== null).length });
+      const early = (cs: typeof real) => part(cs.filter((c) => c.week < cut));
+      const late = (cs: typeof real) => part(cs.filter((c) => c.week >= cut));
+      const rate = (x: { n: number; a: number }) => (x.n ? x.a / x.n : 0);
+      const trust = (x: { n: number }, y: { n: number }, diff: number) => (Math.min(x.n, y.n) >= 30 && Math.abs(diff) >= 0.15 ? '' : ` With only ${x.n} and ${y.n} chats, that is too small to trust yet.`);
+      let tldr = 'Not enough weeks yet to compare earlier with later.';
+      if (rWeeks.length >= 2 && cut) {
+        const e = early(real);
+        const l = late(real);
+        const d = rate(l) - rate(e);
+        tldr = `Asking for a person ${d < -0.005 ? 'dropped' : d > 0.005 ? 'rose' : 'stayed level'}: ${pct(rate(e), 0)} of chats before ${shortDate(cut)} (${e.a} of ${e.n}), ${pct(rate(l), 0)} since (${l.a} of ${l.n}).${trust(e, l, d)}`;
+        const moved = byTopic.map((r) => ({ t: r.t, e: early(real.filter((c) => c.topic === r.t)), l: late(real.filter((c) => c.topic === r.t)) })).filter((m) => m.e.n >= 3 && m.l.n >= 3).sort((x, y) => Math.abs(rate(y.l) - rate(y.e)) - Math.abs(rate(x.l) - rate(x.e)))[0];
+        if (moved) tldr += ` Biggest move by topic: ${words(moved.t)}, ${moved.e.a} of ${moved.e.n} before and ${moved.l.a} of ${moved.l.n} since.${trust(moved.e, moved.l, rate(moved.l) - rate(moved.e))}`;
+      }
       const topicAsks = table(['Topic', 'Chats', 'Asked', 'In message 1', 'Usual message'], byTopic.map((r) => [words(r.t), String(r.n), `${r.asked} (${pct(r.asked / r.n, 0)})`, String(r.first), r.mid === null ? '–' : String(r.mid)]));
       topicAsks.classList.add('bt-narrow');
       out.append(section('Asking for a person, over time (real chats)', 'From the real December chats, not the replay. Each bar is one week: the share of chats where the merchant asked for a human, split by how early they asked.',
+        h('p', { class: 'bt-lead' }, h('strong', {}, 'TL;DR: '), tldr),
         lead(`In the real chats, ${asked.length} of ${real.length} merchants asked for a person, and ${asked.filter((c) => turnOf(c.id) === 1).length} of them asked in their very first message.${top && top.asked ? ` The topic with the most asks was ${words(top.t)} (${top.asked} of ${top.n} chats).` : ''}`),
         trendEl,
         topicAsks,
