@@ -121,9 +121,10 @@ export async function renderReplay(shell: Shell): Promise<void> {
   main.classList.add('bt-page');
 
   // Fix lab: propose the next fix and run it, each only on a button press.
-  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number; changes: Array<{ title: string; oldText: string; newText: string }>; combines: string[] }
+  interface Proposal { name: string; title: string; summary: string; why: string; targetTitle: string; oldText: string; newText: string; casesRead: number; rank: number; of: number; likely: number; changes: Array<{ kind: string; title: string; oldText: string; newText: string }>; combines: string[]; testable: boolean; needs: string; considered: number }
+  interface Review { at: string; chatsRead: number; gaps: number; guidance: Array<{ title: string; applied: number; wrong: number; wrongBad: number; causes: string[] }> }
   interface Job { kind: 'suggest' | 'run'; name?: string; status: 'running' | 'done' | 'failed'; phase?: string; error?: string; played: number; scored: number; total: number; tokens: number }
-  interface Lab { job: Job | null; proposals: Proposal[]; cost: { suggest: number; run: number } }
+  interface Lab { job: Job | null; proposals: Proposal[]; review: Review | null; cost: { suggest: number; run: number } }
   const labBody = h('div');
   const labEl = openSection('Try another fix', 'Nothing here runs until you press a button. It all happens on the test copy: nothing changes in Intercom or in the live Hannah.', labBody);
   const tok = (n: number) => (n >= 100_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}k`);
@@ -149,7 +150,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     clear(labBody);
     if (job && running) {
       const what = job.kind === 'suggest'
-        ? 'Reading the chats that went wrong and writing five proposals. This usually takes a few minutes.'
+        ? 'Reviewing each piece of guidance, then writing the proposals. This usually takes five to ten minutes.'
         : job.phase === 'scoring'
           ? `Chats played. The reviewer is now reading them: ${job.scored} of ${job.total} done.`
           : `Playing the chats again with the fix: ${job.played} of ${job.total} done.`;
@@ -175,20 +176,29 @@ export async function renderReplay(shell: Shell): Promise<void> {
       drop.addEventListener('click', () => void act('discard', { name: p.name }));
       labBody.append(h('div', { class: 'bt-proposal' },
         h('h3', { class: 'bt-h3' }, p.rank ? `${p.rank}. ${p.title}` : `Proposed fix: ${p.title}`, p.rank === 1 && p.of > 1 ? h('span', { class: 'tag how_to' }, 'Best bet') : null),
-        p.rank ? h('p', { class: 'muted small bt-note' }, `Ranked ${p.rank} of ${p.of}. Its own estimate: could turn around about ${p.likely} of the ${p.casesRead} fixable chats that went badly. That is a guess until it is tested.`) : null,
+        h('p', { class: 'bt-p' }, p.testable ? h('span', { class: 'tag how_to' }, 'Can be tested now') : h('span', { class: 'tag issue' }, 'Cannot be tested yet'), p.testable ? '' : ` ${p.needs || 'It needs something built first.'}`),
+        p.rank ? h('p', { class: 'muted small bt-note' }, `Ranked ${p.rank} of ${p.of}${p.considered > p.of ? `, picked from ${p.considered} ideas` : ''}. Its own estimate: could turn around about ${p.likely} of the ${p.casesRead} fixable chats that went badly. That is a guess until it is tested.`) : null,
         h('p', { class: 'bt-p' }, h('strong', {}, 'What it would try: '), p.summary),
         h('p', { class: 'bt-p' }, h('strong', {}, 'Why: '), p.why),
         p.combines.length ? h('p', { class: 'bt-p' }, h('span', { class: 'tag feature' }, 'Combo'), ` Merges fixes already tested: ${p.combines.map((c) => c.replace(/[-_]/g, ' ')).join(' + ')}.`) : null,
-        ...p.changes.map((ch) => h('details', { class: 'bt-details' }, h('summary', {}, `It rewrites ${p.changes.length > 1 ? 'a' : 'one'} piece of guidance: "${ch.title}". See old and new`),
-          h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, ch.oldText)), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, ch.newText))))),
-        h('div', { class: 'bar' }, run, drop),
+        ...p.changes.map((ch) => h('details', { class: 'bt-details' }, h('summary', {}, `${ch.kind === 'guidance' ? 'It rewrites a piece of guidance' : ch.kind === 'article' ? 'It rewrites a help article' : 'It adds a help article'}: "${ch.title}". See old and new`),
+          h('div', { class: 'bt-diff' }, h('div', {}, h('div', { class: 'muted small' }, 'Now'), h('pre', {}, ch.oldText || '(nothing yet)')), h('div', {}, h('div', { class: 'muted small' }, 'Proposed'), h('pre', {}, ch.newText))))),
+        h('div', { class: 'bar' }, p.testable ? run : '', drop),
         h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.run)} tokens each time. Plays all the practice chats once with this fix, then adds the result to this page as a new fix.`),
       ));
     }
     const suggest = h('button', { class: lab.proposals.length ? 'btn' : 'btn primary', type: 'button' }, lab.proposals.length ? 'Suggest five new fixes' : 'Suggest five fixes');
     suggest.disabled = running;
     suggest.addEventListener('click', () => void act('suggest'));
-    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the fixable chats that went wrong and the fix log (which chats each tested fix moved), then puts five proposed fixes here, best bet first. Some may be combos of tested fixes. It replaces any proposals not yet run. It does not run anything.`));
+    labBody.append(h('div', { class: 'bar bt-suggest' }, suggest), h('div', { class: 'muted small' }, `Costs about ${tok(lab.cost.suggest)} tokens. Reads the fixable chats that went wrong and the fix log (which chats each tested fix moved), reviews every piece of guidance against all the fixable chats, thinks up about ten ideas (guidance, help articles, mixes, combos of tested fixes) and keeps the best five. It replaces any proposals not yet run. It does not run anything.`));
+    const rv = lab.review;
+    if (rv && rv.guidance.length) {
+      const off = rv.guidance.filter((g) => g.wrong > 0);
+      labBody.append(h('details', { class: 'bt-details' },
+        h('summary', {}, `Guidance review: ${off.length} of ${rv.guidance.length} pieces of guidance in play went wrong in at least one chat`),
+        h('p', { class: 'muted small bt-note' }, `A model read ${rv.chatsRead} fixable chats and marked, for each, which guidance should have shaped the reply and which was not followed or steered Hannah wrong. It also found ${rv.gaps} chats where the help articles shown lacked what she needed. This is a model's reading, not a measurement.`),
+        table(['Guidance', 'In play', 'Went wrong', 'Why, in its words'], rv.guidance.filter((g) => g.wrong > 0 || g.applied >= 5).map((g) => [g.title, `${g.applied} chats`, g.wrong ? `${g.wrong} (${g.wrongBad} in chats that went badly)` : '0', g.causes[0] ?? '']))));
+    }
   }
   void loadLab();
 

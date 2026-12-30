@@ -224,6 +224,7 @@ function leverChanges(harnessDir: string, lever: string): { summary: string | nu
   }
   for (const key of Array.isArray(lv.enable) ? lv.enable.map(String) : []) changes.push({ key, title: str(find(key).title) || key, before: '(off)', after: str(find(key).text) });
   for (const key of Array.isArray(lv.disable) ? lv.disable.map(String) : []) changes.push({ key, title: str(find(key).title) || key, before: str(find(key).text), after: '(off)' });
+  for (const a of Array.isArray(lv.articles) ? lv.articles.map(obj) : []) changes.push({ key: a.replaces ? 'help article, rewritten' : 'help article, new', title: str(a.title), before: str(a.before) || '(no such article yet)', after: str(a.text) });
   const root = resolve(harnessDir) + sep;
   for (const [name, path] of Object.entries(obj(lv.skill_replace))) {
     if (!/^[a-z0-9-]+$/.test(name) || typeof path !== 'string') continue;

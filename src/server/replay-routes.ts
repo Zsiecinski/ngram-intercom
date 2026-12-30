@@ -17,7 +17,7 @@ export interface ReplayOptions {
 }
 
 /** Rough token cost of one press, shown on the page before the button. */
-const COST = { suggest: 50_000, run: 2_750_000 };
+const COST = { suggest: 120_000, run: 2_750_000 };
 const NAME = /^[a-z0-9][a-z0-9-]{2,40}$/;
 
 interface JobState {
@@ -150,10 +150,19 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
         const [target, newText] = entries[0] ?? ['', ''];
         const find = (key: string) => (Array.isArray(guidance) ? guidance.find((g) => `guidance:${g.i}` === key) : undefined);
         const old = find(target);
-        const changes = entries.map(([key, text]) => ({ title: String(find(key)?.title ?? key), oldText: String(find(key)?.text ?? ''), newText: String(text) }));
+        const changes = entries.map(([key, text]) => ({ kind: 'guidance', title: String(find(key)?.title ?? key), oldText: String(find(key)?.text ?? ''), newText: String(text) }));
+        for (const a of Array.isArray(p.articles) ? (p.articles as Array<Record<string, unknown>>) : []) changes.push({ kind: a.replaces ? 'article' : 'new article', title: String(a.title ?? ''), oldText: String(a.before ?? ''), newText: String(a.text ?? '') });
+        const extra = { testable: p.testable !== false, needs: String(p.needs ?? ''), considered: Number(p.considered ?? 0) };
         const combines = Array.isArray(p.combines) ? p.combines.map(String) : [];
-        return [{ changes, combines, name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0), rank: Number(p.rank ?? 0), of: Number(p.of ?? 0), likely: Number(p.likely ?? 0) }];
+        return [{ ...extra, changes, combines, name, title: String(p.title ?? name), summary: String(p.summary ?? ''), why: String(p.why ?? ''), target, targetTitle: old?.title ?? target, oldText: old?.text ?? '', newText, proposedAt: String(p.proposed_at ?? ''), casesRead: Number(p.cases_read ?? 0), rank: Number(p.rank ?? 0), of: Number(p.of ?? 0), likely: Number(p.likely ?? 0) }];
       }).sort((x, y) => y.proposedAt.localeCompare(x.proposedAt) || x.rank - y.rank);
+    };
+    /** The last guidance-by-guidance review: counts and model-written causes only, no chat text. */
+    const review = () => {
+      const r = readJson(join(opts.harnessDir, 'results', 'review.json'));
+      if (!r || !Array.isArray(r.guidance)) return null;
+      const rows = (r.guidance as Array<Record<string, unknown>>).map((g) => ({ title: String(g.title ?? ''), applied: Number(g.applied ?? 0), wrong: Number(g.wrong ?? 0), wrongBad: Number(g.wrong_and_went_badly ?? 0), causes: Array.isArray(g.causes) ? g.causes.map(String).slice(0, 3) : [] }));
+      return { at: String(r.at ?? ''), chatsRead: Number(r.chats_read ?? 0), gaps: Array.isArray(r.gaps) ? r.gaps.length : 0, guidance: rows };
     };
     const start = (req: FastifyRequest, kind: 'suggest' | 'run', name?: string) => {
       check(req);
@@ -163,6 +172,7 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
       const base = loadReport(opts.harnessDir, opts.dataDir).baseline;
       if (!base) throw new HttpError(409, 'There is no baseline run to compare with yet.');
       if (kind === 'run' && (!name || !NAME.test(name) || !existsSync(join(opts.harnessDir, 'proposals', `${name}.json`)))) throw new HttpError(404, 'No such proposal');
+      if (kind === 'run' && readJson(join(opts.harnessDir, 'proposals', `${name}.json`))?.testable === false) throw new HttpError(400, 'This idea cannot be tested yet');
       mkdirSync(join(opts.harnessDir, 'jobs'), { recursive: true });
       const state: JobState = { kind, name, status: 'running', started: new Date().toISOString(), usageFrom: usageLines().length, base };
       writeFileSync(stateFile, JSON.stringify(state, null, 1));
@@ -177,7 +187,7 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
       check(req);
       const j = job();
       if (j && j.status !== 'running') cached = null;
-      return { job: j, proposals: proposals(), cost: COST };
+      return { job: j, proposals: proposals(), review: review(), cost: COST };
     });
     app.post('/api/backtest/lab/suggest', async (req) => start(req, 'suggest'));
     app.post<{ Body: { name?: string } }>('/api/backtest/lab/run', async (req) => start(req, 'run', req.body?.name));
