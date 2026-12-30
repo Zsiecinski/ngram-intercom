@@ -75,6 +75,8 @@ export interface Run {
   scores: Record<string, Score>;
   /** Scores for the chats set aside (billing, product change, needs a person). */
   outside: Record<string, Score>;
+  /** True for a copy of a no-fix run or the real chats cut down to the chats an older, smaller fix test played. */
+  scoped?: boolean;
 }
 
 export interface Change {
@@ -94,6 +96,10 @@ export interface Report {
   versions: Array<{ version: string; lever: string; baseline: boolean; summary: string | null; changes: Change[] }>;
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
   noise: { intercom: number; real: number } | null;
+  /** Chats moved from the held-back set into the practice set, if any. */
+  topup: { added: number; on: string; heldBefore: number } | null;
+  /** The last run of several fixes in a row: what was tested, kept and dropped. */
+  chain: { chats: number; wobble: number; baseline: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
 const MIN_CHATS = 10;
@@ -313,16 +319,49 @@ export function loadReport(harnessDir: string, dataDir: string): Report {
     versions.push({ version: v.version, lever: v.lever, baseline: isBase, ...(isBase ? { summary: null, changes: [] } : leverChanges(harnessDir, v.lever)) });
   }
 
+  // A fix tested before the practice set grew played fewer chats. Give it its own cut of the no-fix runs and the real chats, so it is compared like for like.
+  const full = runs.find((r) => r.baseline);
+  if (full) {
+    const cut = (from: Record<string, Score>, keep: Record<string, Score>) => Object.fromEntries(Object.entries(from).filter(([id]) => id in keep));
+    const scopes = new Map<string, Run>();
+    for (const r of runs) {
+      if (r.baseline || r.version === 'actual') continue;
+      const ids = Object.keys(r.scores);
+      if (ids.length === Object.keys(full.scores).length && ids.every((id) => id in full.scores)) continue;
+      r.set = `${r.set}${ids.length}`;
+      if (!scopes.has(r.set)) scopes.set(r.set, r);
+    }
+    for (const [scope, like] of scopes) {
+      for (const r of runs.filter((x) => !x.scoped && (x.baseline || x.key === `actual:${full.set}`))) {
+        const scores = cut(r.scores, like.scores);
+        runs.push({ ...r, key: r.version === 'actual' ? `actual:${scope}` : `${r.key}@${scope}`, set: scope, scoped: true, scores, outside: cut(r.outside, like.outside), summary: summarize(scores, topics) });
+      }
+    }
+  }
   const base = runs.filter((r) => r.baseline);
   const comparisons: Report['comparisons'] = [];
   const compare = (a: Run, b: Run, kind: 'noise' | 'lever') =>
     comparisons.push({ a: a.key, b: b.key, kind, intercom: flips(a.scores, b.scores, (s) => s.ires), real: flips(a.scores, b.scores, isReal), harm: flips(a.scores, b.scores, (s) => !s.harm) });
-  for (let i = 0; i < base.length; i++) for (let j = i + 1; j < base.length; j++) compare(base[i]!, base[j]!, 'noise');
-  for (const r of runs) if (!r.baseline && r.version !== 'actual') for (const b of base) compare(b, r, 'lever');
+  for (let i = 0; i < base.length; i++) for (let j = i + 1; j < base.length; j++) if (base[i]!.set === base[j]!.set) compare(base[i]!, base[j]!, 'noise');
+  for (const r of runs) if (!r.baseline && r.version !== 'actual') for (const b of base) if (b.set === r.set) compare(b, r, 'lever');
 
   const [b1, b2] = base;
   const noise = b1 && b2 ? { intercom: Math.abs(b1.summary.intercom.rate - b2.summary.intercom.rate), real: Math.abs(b1.summary.real.rate - b2.summary.real.rate) } : null;
   const used = new Set(runs.flatMap((r) => [...Object.keys(r.scores), ...Object.keys(r.outside)]));
   const mine = chats.filter((c) => used.has(c.id));
-  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise };
+  const tu = obj(readJson(join(results, 'topup.json')));
+  const topup = Array.isArray(tu.ids) ? { added: tu.ids.length, on: str(tu.added).slice(0, 10), heldBefore: Number(tu.held_before) || 0 } : null;
+  const ch = obj(readJson(join(results, 'chain.json')));
+  const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+  const chain = Array.isArray(ch.steps)
+    ? {
+        chats: Number(ch.chats) || 0,
+        wobble: Number(ch.wobble) || 0,
+        baseline: (Array.isArray(ch.baseline) ? ch.baseline : []).map((b) => Number(obj(b).closed) || 0),
+        kept: (Array.isArray(ch.kept) ? ch.kept : []).map(String),
+        finished: str(ch.finished) || null,
+        steps: ch.steps.map(obj).map((s) => ({ title: str(s.title) || str(s.proposal), lever: str(s.lever), closed: num(s.closed), solved: num(s.solved), n: num(s.n), kept: s.kept === true, skipped: s.skipped === true, reason: str(s.reason).slice(0, 300) })),
+      }
+    : null;
+  return { baseline, fixesTried: versions.filter((v) => !v.baseline).length, chats: mine.filter((c) => c.group === 'fixable'), others: mine.filter((c) => c.group !== 'fixable'), runs, versions, comparisons, noise, topup, chain };
 }

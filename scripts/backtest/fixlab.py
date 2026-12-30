@@ -324,11 +324,12 @@ def suggest(base, dry=False):
 GROUPS = ("fixable", "billing", "product", "team")
 
 
-def groups():
-    """Sort the practice chats by what it would take to close them without a person. One model call, from the answer keys."""
+def groups(ids=None):
+    """Sort chats by what it would take to close them without a person. One model call, from the answer keys.
+    With no ids: all practice chats, saved to results/groups.json. With ids: only those, returned and not saved."""
     import replay
 
-    chats = {i: c for i, c in replay.load_chats().items() if c.get("set") == "A"}
+    chats = {i: c for i, c in replay.load_chats().items() if (i in ids if ids is not None else c.get("set") == "A")}
     topics = json.load(open(os.path.join(replay.DATA, "topics.json")))
     rows = [{"id": i, "topic": topics.get(i, "other"), "answer_key": c.get("answer_key", "")[:1200]} for i, c in sorted(chats.items())]
     system = (
@@ -348,6 +349,8 @@ def groups():
     if missing:
         raise RuntimeError(f"{len(missing)} chats came back unsorted")
     res = {i: {"group": got[i]["group"], "needs": got[i].get("needs") if got[i].get("needs") in ("lookup", "person") else "", "reason": str(got[i].get("reason", "")).replace("\u2014", ", ")[:160]} for i in chats}
+    if ids is not None:
+        return res
     json.dump(res, open(os.path.join("results", "groups.json"), "w"), ensure_ascii=False, indent=1)
     return {}
 

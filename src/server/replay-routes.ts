@@ -109,6 +109,12 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
         return 0;
       }
     };
+    /** A run of several fixes in a row plays only the fixable chats; the list is written by scripts/backtest/chain.py. */
+    const chainIds = (): number => {
+      const ids = readJson(join(opts.harnessDir, 'jobs', 'fixable_ids.json')) as unknown;
+      const st = readJson(stateFile) as JobState | null;
+      return Array.isArray(ids) && st?.name !== 'top-up' && existsSync(join(opts.harnessDir, 'results', 'chain.json')) && !(readJson(join(opts.harnessDir, 'results', 'chain.json')) as Record<string, unknown> | null)?.finished ? ids.length : 0;
+    };
     const job = (): (JobState & { played: number; scored: number; total: number; tokens: number }) | null => {
       const state = readJson(stateFile) as JobState | null;
       if (!state) return null;
@@ -130,7 +136,7 @@ export function replayRoutes(opts: ReplayOptions): RouteModule {
         }
       }, 0);
       const runDir = state.version ? join(opts.harnessDir, 'results', state.version, 'run1') : '';
-      return { ...state, played: runDir ? count(runDir) : 0, scored: runDir ? count(runDir, true) : 0, total: state.base ? count(join(opts.harnessDir, 'results', state.base, 'run1')) : 0, tokens };
+      return { ...state, played: runDir ? count(runDir) : 0, scored: runDir ? count(runDir, true) : 0, total: chainIds() || (state.base ? count(join(opts.harnessDir, 'results', state.base, 'run1')) : 0), tokens };
     };
     const proposals = () => {
       const dir = join(opts.harnessDir, 'proposals');

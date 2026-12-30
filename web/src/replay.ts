@@ -14,7 +14,7 @@ interface Summary {
   firstAsk: Record<string, number>; keptGoing: number; topics: Record<string, { n: number; real: number; intercom: number; asks: number }>;
 }
 interface Flip { n: number; up: string[]; down: string[]; p: number }
-interface Run { key: string; version: string; run: number; lever: string; baseline: boolean; set: string; ranOn: string | null; summary: Summary; scores: Record<string, Score>; outside: Record<string, Score> }
+interface Run { key: string; version: string; run: number; lever: string; baseline: boolean; set: string; ranOn: string | null; summary: Summary; scores: Record<string, Score>; outside: Record<string, Score>; scoped?: boolean }
 interface Chat { id: string; date: string; week: string; topic: string; set: string; group: string; needs: string; why: string }
 interface Report {
   intercomAppId: string;
@@ -26,6 +26,8 @@ interface Report {
   versions: Array<{ version: string; lever: string; baseline: boolean; summary: string | null; changes: Array<{ key: string; title: string; before: string; after: string }> }>;
   comparisons: Array<{ a: string; b: string; kind: 'noise' | 'lever'; intercom: Flip; real: Flip; harm: Flip }>;
   noise: { intercom: number; real: number } | null;
+  topup: { added: number; on: string; heldBefore: number } | null;
+  chain: { chats: number; wobble: number; baseline: number[]; kept: string[]; finished: string | null; steps: Array<{ title: string; lever: string; closed: number | null; solved: number | null; n: number | null; kept: boolean; skipped: boolean; reason: string }> } | null;
 }
 
 const LABELS = ['resolved', 'weak', 'correct_handoff', 'avoidable_handoff', 'loop', 'wrong', 'diverged'];
@@ -55,7 +57,7 @@ const OUTCOME: Record<string, string> = { resolved: '#2e9e6b', correct_handoff: 
 const BAR_V = { itemStyle: { borderRadius: [5, 5, 0, 0] }, barMaxWidth: 26, barGap: '12%' };
 const words = (s: string) => s.replace(/_/g, ' ');
 const pp = (d: number) => `${d > 0 ? '+' : ''}${(d * 100).toFixed(0)} pts`;
-const setTag = (set: string) => h('span', { class: `tag ${set === 'B' ? 'feature' : 'how_to'}` }, set === 'A' ? 'practice chats (set A)' : set === 'B' ? 'held-back chats (set B)' : `set ${set}`);
+const setTag = (set: string) => h('span', { class: `tag ${set === 'B' ? 'feature' : 'how_to'}` }, set === 'A' ? 'practice chats (set A)' : set === 'B' ? 'held-back chats (set B)' : /^A\d+$/.test(set) ? `first ${set.slice(1)} practice chats` : `set ${set}`);
 
 /** Plain display names, filled once the report loads. Version codes stay in the Runs table. */
 const fixNumber = new Map<string, number>();
@@ -107,7 +109,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     return;
   }
   const data = (await res.json()) as Report;
-  const tested = data.runs.filter((r) => r.version !== 'actual');
+  const tested = data.runs.filter((r) => r.version !== 'actual' && !r.scoped);
   if (!tested.length) {
     body.append(h('div', { class: 'pagehead' }, h('h1', {}, 'Backtest'), h('span', { class: 'sub' }, 'No scored runs yet.')));
     return;
@@ -182,7 +184,7 @@ export async function renderReplay(shell: Shell): Promise<void> {
     wasRunning = running;
     clear(labBody);
     if (job && running) {
-      const what = job.kind === 'suggest'
+      const what = job.name === 'top-up' ? `Adding fixable chats from the held-back set and playing them without a fix (${job.phase ?? 'starting'}).` : job.kind === 'suggest'
         ? 'Reviewing each piece of guidance, then writing the proposals. This usually takes five to ten minutes.'
         : job.phase === 'scoring'
           ? `Chats played. The reviewer is now reading them: ${job.scored} of ${job.total} done.`
@@ -627,9 +629,24 @@ export async function renderReplay(shell: Shell): Promise<void> {
         block('team', 'Needs a person', "A bug, or work inside the merchant's store or theme, that only a teammate can do.")));
     }
     out.children[0]?.after(labEl);
-    out.append(section('All runs', 'Practice chats (set A) are the 50 we try fixes on. Held-back chats (set B) are 178 more that stay untouched until a fix is chosen, to check it for real.', table(
+    const ch = data.chain;
+    if (ch?.steps.length) {
+      const keptN = ch.steps.filter((x) => x.kept).length;
+      const ran = ch.steps.filter((x) => !x.skipped).length;
+      const take = `${ch.finished ? '' : 'Still running. '}${ran} ${ran === 1 ? 'fix' : 'fixes'} tested one after another on the ${ch.chats} fixable practice chats. ${keptN ? `${keptN} beat the wobble and ${keptN === 1 ? 'was' : 'were'} kept.` : 'None beat the wobble so far, so none was kept.'}`;
+      labEl.after(openSection('Fixes in a row: what was kept', `Each fix is tested on top of the ones kept before it. A fix is kept only if it closes more chats than the best so far by more than the wobble (${ch.wobble} chats: two runs without a fix gave ${ch.baseline.join(' and ')}).`,
+        h('p', { class: 'bt-lead' }, take),
+        h('div', { class: 'bt-narrow' }, table(['Fix', 'Closed', 'Solved', 'Result'], ch.steps.map((x) => [
+          x.title,
+          x.closed === null ? '–' : `${x.closed} of ${x.n}`,
+          x.solved === null ? '–' : String(x.solved),
+          h('span', {}, h('span', { class: `bt-chip ${x.kept ? 'good' : 'flat'}` }, x.kept ? 'Kept' : x.skipped ? 'Not tested' : 'Dropped'), ' ', h('span', { class: 'muted small' }, x.reason)),
+        ])))));
+    }
+    const tu = data.topup;
+    out.append(section('All runs', tu ? `Practice chats (set A) are the ones we try fixes on. On ${shortDate(tu.on)}, ${tu.added} fixable chats were moved in from the held-back chats, so fixes tested before then played fewer chats. The other ${tu.heldBefore - tu.added} held-back chats (set B) stay untouched until a fix is chosen, to check it for real.` : 'Practice chats (set A) are the 50 we try fixes on. Held-back chats (set B) are 178 more that stay untouched until a fix is chosen, to check it for real.', table(
       ['Run', 'When', 'Code', 'Chats used', 'Chats', 'Closed without a person', 'Actually solved', 'Against Hannah today'],
-      data.runs.map((r) => [runName(r), r.ranOn ? shortDate(r.ranOn) : 'December chats', r.version === 'actual' ? '–' : h('span', { class: 'muted small' }, r.version), setTag(r.set), String(r.summary.n), pct(r.summary.intercom.rate, 0), pct(r.summary.real.rate, 0), r.baseline || r.version === 'actual' || !b1 || r.set !== b1.set ? '–' : pp(r.summary.intercom.rate - b1.summary.intercom.rate)]),
+      data.runs.filter((r) => !r.scoped).map((r) => [runName(r), r.ranOn ? shortDate(r.ranOn) : 'December chats', r.version === 'actual' ? '–' : h('span', { class: 'muted small' }, r.version), setTag(r.set), String(r.summary.n), pct(r.summary.intercom.rate, 0), pct(r.summary.real.rate, 0), r.baseline || r.version === 'actual' || !b1 || r.set !== b1.set ? '–' : pp(r.summary.intercom.rate - b1.summary.intercom.rate)]),
     )));
   }
   draw();
