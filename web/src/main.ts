@@ -18,6 +18,7 @@ const root = document.getElementById('app')!;
 const searchInput = h('input', { type: 'search', name: 'q', placeholder: 'Search phrases: charged twice + double charge, refund', 'aria-label': 'Search phrases', autocomplete: 'off' });
 const navHome = h('a', { href: '/' }, "What's moving");
 const navChart = h('a', { href: '/chart' }, 'Chart');
+const navBacktest = h('a', { href: '/backtest', hidden: true }, 'Backtest');
 const main = h('main');
 const footer = h('footer', { class: 'status' });
 
@@ -72,6 +73,7 @@ async function start(): Promise<void> {
       void renderReview(shell);
       return;
     }
+    navBacktest.className = location.pathname.startsWith('/backtest') ? 'on' : '';
     if (location.pathname.startsWith('/backtest')) {
       navHome.className = '';
       navChart.className = '';
@@ -102,9 +104,12 @@ async function start(): Promise<void> {
   });
   link(navHome, shell);
   link(navChart, shell);
+  link(navBacktest, shell);
+  // Only the one login allowed to see the backtest gets a 200 here.
+  void fetch('/api/backtest/access').then((r) => { navBacktest.hidden = !r.ok; }).catch(() => undefined);
   const brand = h('a', { class: 'brand', href: '/' }, 'ngram · Intercom');
   link(brand, shell);
-  root.append(h('header', { class: 'top' }, brand, h('nav', {}, navHome, navChart), form), main, footer);
+  root.append(h('header', { class: 'top' }, brand, h('nav', {}, navHome, navChart, navBacktest), form), main, footer);
   window.addEventListener('popstate', route);
   route();
   void renderStatus();

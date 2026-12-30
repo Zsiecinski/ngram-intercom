@@ -82,6 +82,8 @@ describe('replay backtest results', () => {
     expect((await app.inject({ method: 'GET', url: '/api/backtest', headers: { 'x-remote-user': 'austin' } })).statusCode).toBe(403);
     const ok = await app.inject({ method: 'GET', url: '/api/backtest', headers: { 'x-remote-user': 'zach' } });
     expect(ok.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/backtest/access', headers: { 'x-remote-user': 'zach' } })).json()).toEqual({ ok: true });
+    expect((await app.inject({ method: 'GET', url: '/api/backtest/access', headers: { 'x-remote-user': 'vicky' } })).statusCode).toBe(403);
     expect(ok.json().intercomAppId).toBe('appid1');
     expect(ok.body).not.toContain(SECRET_TEXT);
     const off = buildApp(deps, [replayRoutes({ harnessDir: dirs.harness, dataDir: dirs.data, user: '' })]);
